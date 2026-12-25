@@ -1,5 +1,6 @@
 """Everything LinTime changes on the computer, each with a way back. Runs as root."""
 import glob, grp, json, os, pwd, re, shutil, subprocess
+from . import family
 from .common import ROOT, VAR, load, save
 
 def run(*a, timeout=20, **k):
@@ -147,7 +148,7 @@ def undo(user):
     expire(user, False)
     try: freeze(pwd.getpwnam(user).pw_uid, False)
     except KeyError: pass
-    hosts([]); browsers(None); polkit(None, False)
+    hosts([]); browsers(None); polkit(None, False); family.lift()
 
 def place():
     """Puts icons, menu entries, fonts and the service file where the system looks for them. Runs on install and at every start, so an update brings them too."""

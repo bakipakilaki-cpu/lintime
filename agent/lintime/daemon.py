@@ -1,6 +1,6 @@
 """The LinTime service. Runs as root, counts time, applies the parent's rules and talks to Firebase."""
 import datetime as dt, hashlib, hmac, json, os, pwd, re, secrets, signal, socket, struct, subprocess, sys, threading, time
-from . import apps as A, system as S, update
+from . import apps as A, family, system as S, update
 from .cloud import CloudError, Device, TS
 from .common import CONFIG, DEFAULT_RULES, ROOT, RUN, SOCK, STATE, dec, dur, enc, load, save, set_lang, t, version
 
@@ -29,7 +29,7 @@ def clean_rules(r):
         if isinstance(r.get(k), (int, float)) and 0 <= r[k] <= 1440: o[k] = int(r[k])
     for k in ("from", "to"):
         if isinstance(r.get(k), str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", r[k]): o[k] = r[k]
-    for k in ("askInstall", "blockTerminal", "allowAsk"):
+    for k in ("askInstall", "blockTerminal", "allowAsk", "adult"):
         if isinstance(r.get(k), bool): o[k] = r[k]
     for k in ("apps", "sites"): o[k] = {a: int(m) for a, m in (r.get(k) or {}).items() if isinstance(m, (int, float)) and m >= 0} if isinstance(r.get(k), dict) else {}
     on = lambda d: [k for k, v in d.items() if v is True][:500] if isinstance(d, dict) else []
@@ -51,7 +51,7 @@ class Daemon:
         s = load(STATE, {}) or {}
         self.control = s.get("control") or cfg.get("control") or {}; self.days = s.get("days", {}); self.known = s.get("known"); self.approved = set(s.get("approved", [])); self.reqs = s.get("requests", {}); self.handled = set(s.get("handled", []))
         self.until = s.get("until", 0); self.catalog = {}; self.sent = {}; self.report = {}; self.report_at = 0; self.notes = []; self.helper = None; self.fails = 0; self.wait_until = 0
-        self.locked_since = None; self.warned = set(); self.grace = {}; self.frame = None; self.frame_at = 0; self.dirty = threading.Event(); self.site_icons = set(s.get("site_icons", [])); self.locked = None; self.stray = 0; self.sess = []; self.removed = False; self.last_save = 0; self.own = {}; self.home_on = False; self.lin_host = ""; self.lin_raise = False; self.opened = -99; self.stopped = {}; self.first = True
+        self.locked_since = None; self.warned = set(); self.grace = {}; self.frame = None; self.frame_at = 0; self.dirty = threading.Event(); self.site_icons = set(s.get("site_icons", [])); self.locked = None; self.stray = 0; self.sess = []; self.removed = False; self.last_save = 0; self.own = {}; self.home_on = False; self.lin_host = ""; self.lin_raise = False; self.opened = -99; self.stopped = {}; self.first = True; self.filter = "off"
         set_lang(self.control.get("lang") or cfg.get("lang"))
     # ---- facts
     @property
@@ -391,7 +391,7 @@ class Daemon:
             for rid, r in self.reqs.items(): flat["requests/" + rid] = r
             for k, a in self.catalog.items():
                 if not a["hidden"]: flat[f"catalog/{k}/name"] = a["name"]; flat[f"catalog/{k}/kind"] = "lin" if k == "lin-browser" else "browser" if a["browser"] else "terminal" if a["terminal"] else "own" if a["own"] else "app"
-            flat["info/lock"] = self.reason() or "no"
+            flat["info/lock"] = self.reason() or "no"; flat["info/filter"] = self.filter
             todo = {k: v for k, v in flat.items() if self.sent.get(k) != v}; icons = [k for k, a in self.catalog.items() if not a["hidden"] and ("i", k) not in self.sent][:6]
         for k in icons: todo[f"catalog/{k}/icon"] = A.icon(self.catalog[k]["icon"], self.home)
         self.dev.patch("state", {**todo, "info/seen": TS})
@@ -417,6 +417,8 @@ class Daemon:
     def main(self):
         os.makedirs(os.path.dirname(STATE), exist_ok=True, mode=0o700)
         for f in (self.serve, self.uploader, lambda: self.dev.follow(self.on_control, self.stop), lambda: update.loop(self)): threading.Thread(target=f, daemon=True).start()
+        def say(s): self.filter = s; self.dirty.set()
+        names = threading.Thread(target=family.loop, args=(lambda: self.rules["adult"], self.stop, say, S.install), daemon=True); names.start()
         signal.signal(signal.SIGTERM, lambda *_: self.stop.set())
         prev = time.monotonic(); n = 0; polk = None
         while not self.stop.wait(TICK):
@@ -429,7 +431,7 @@ class Daemon:
                 if now - self.last_save > 30: self.persist()
             except Exception as e: import traceback; traceback.print_exc()
             n += 1
-        self.persist()
+        self.persist(); family.lift()
         for p in (self.helper, *self.own.values()):
             if p: p.terminate()
         if S.run("systemctl", "is-system-running").stdout.strip() == "stopping":  # paused programs cannot close themselves and would hold up the shutdown for 90 seconds

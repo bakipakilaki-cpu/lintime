@@ -12,10 +12,10 @@ main() {
   say 'potrebni programi / requirements'
   if command -v apt-get >/dev/null; then
     export DEBIAN_FRONTEND=noninteractive; apt-get update -qq || true
-    apt-get install -y -qq python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 "$(apt-cache show gir1.2-webkit2-4.1 >/dev/null 2>&1 && echo gir1.2-webkit2-4.1 || echo gir1.2-webkit2-4.0)" x11-utils libxss1 openssl curl ca-certificates >/dev/null
-  elif command -v dnf >/dev/null; then dnf install -y -q python3 python3-gobject python3-cairo gtk3 webkit2gtk4.1 xprop libXScrnSaver openssl curl
-  elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed python python-gobject python-cairo gtk3 webkit2gtk-4.1 xorg-xprop libxss openssl curl
-  elif command -v zypper >/dev/null; then zypper --non-interactive install python3 python3-gobject python3-gobject-Gdk python3-cairo typelib-1_0-Gtk-3_0 typelib-1_0-WebKit2-4_1 xprop libXss1 openssl curl
+    apt-get install -y -qq python3 python3-gi python3-gi-cairo gir1.2-gtk-3.0 "$(apt-cache show gir1.2-webkit2-4.1 >/dev/null 2>&1 && echo gir1.2-webkit2-4.1 || echo gir1.2-webkit2-4.0)" x11-utils libxss1 openssl nftables curl ca-certificates >/dev/null
+  elif command -v dnf >/dev/null; then dnf install -y -q python3 python3-gobject python3-cairo gtk3 webkit2gtk4.1 xprop libXScrnSaver openssl nftables curl
+  elif command -v pacman >/dev/null; then pacman -S --noconfirm --needed python python-gobject python-cairo gtk3 webkit2gtk-4.1 xorg-xprop libxss openssl nftables curl
+  elif command -v zypper >/dev/null; then zypper --non-interactive install python3 python3-gobject python3-gobject-Gdk python3-cairo typelib-1_0-Gtk-3_0 typelib-1_0-WebKit2-4_1 xprop libXss1 openssl nftables curl
   else die 'Ova distribucija nije podržana. / This distribution is not supported yet.'; fi
   python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die 'Potreban je Python 3.9+. / Python 3.9 or newer is required.'
 

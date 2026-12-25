@@ -8,7 +8,7 @@ DB_URL = "https://lintime-default-rtdb.firebaseio.com"
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 ETC, VAR, RUN = "/etc/lintime", "/var/lib/lintime", "/run/lintime"
 CONFIG, STATE, SOCK = ETC + "/config.json", VAR + "/state.json", RUN + "/lintime.sock"
-DEFAULT_RULES = {"weekday": 120, "weekend": 180, "from": "08:00", "to": "21:00", "askInstall": True, "blockTerminal": False, "allowAsk": True}
+DEFAULT_RULES = {"weekday": 120, "weekend": 180, "from": "08:00", "to": "21:00", "askInstall": True, "blockTerminal": False, "allowAsk": True, "adult": False}
 
 def version():
     try:

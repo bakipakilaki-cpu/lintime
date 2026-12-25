@@ -21,6 +21,7 @@ Remove with `sudo lintime uninstall`, or from the dashboard.
 ## What it does
 
 - Daily limit and allowed hours, the same for all days or different for each one, down to the minute; limits and blocks per app and per website, terminal block.
+- Optional filter for adult and dangerous websites, through [Cloudflare for Families](https://one.one.one.one/family/).
 - **Lin Desktop** replaces the screen when time is up or school mode is on. It holds only the things a parent marked *always allowed*.
 - **Lin Browser** opens only the websites on the parent's list. **Lin Calculator** is included.
 - School mode by weekday, all day or between two times. Optional.
@@ -33,6 +34,7 @@ Remove with `sudo lintime uninstall`, or from the dashboard.
 ## Good to know
 
 - Website blocks apply to every user of that computer, not only the child.
+- The adult filter sends the names of all websites the computer opens to Cloudflare, over an encrypted connection. While it is on, names that only a home router or a company network knows do not open. It does not clean up picture results in search engines, and a VPN or Tor goes around it. If Cloudflare cannot be reached, the filter lets go instead of cutting off the internet, and the dashboard says so.
 - One child per computer for now. Time in always allowed apps does not count toward the limit.
 - An always allowed app is trusted. Do not allow one that can open web pages inside itself.
 - Blocks stop ordinary use. Someone who can boot from a USB stick can get around any program like this one; set a firmware password if that matters.

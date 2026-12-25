@@ -24,7 +24,7 @@ def wait(what, f, sec=12):
         time.sleep(.5)
     bad += 1; print(f"  NO  {what}", flush=True)
 running = lambda n: sh(f"pgrep -x {n}") != ""
-parts = sys.argv[1:] or ["lock", "apps", "ask", "view", "sites", "new", "always", "lin", "school", "time"]
+parts = sys.argv[1:] or ["lock", "apps", "ask", "view", "sites", "new", "always", "lin", "school", "time", "filter"]
 if "lock" in parts:
     print("LOCK"); start("org.xfce.mousepad", "mousepad"); wait("app is open", lambda: running("mousepad")); db("PUT", C + "/locked", True)
     wait("lock screen covers the desktop", lambda: "LinTime" in kid("xdotool getactivewindow getwindowname") and ask(cmd="status")["lock"] == "manual")
@@ -90,4 +90,15 @@ P
 systemctl start lintime"""); wait("two apps have used up their hour", lambda: {c[1]: c[3] for c in ask(cmd="status")["caps"]} == {MP: 0, GC: 0}, 20); sh("pkill -KILL mousepad; pkill -KILL galculator"); start("org.xfce.mousepad", "mousepad"); start("galculator", "galculator"); wait("both are open", lambda: running("mousepad") and running("galculator"))
     wait("the child asks for more in one app", lambda: ask(cmd="ask", type="more", kind="apps", key=MP, minutes=25).get("ok")); wait("not for an app without a limit", lambda: ask(cmd="ask", type="more", kind="apps", key="debian-xterm", minutes=25).get("error") == "bad"); answer(lambda r: r["type"] == "more", {f"extra/{day}/apps/{MP}": 25}, 25); wait("only that app gets more", lambda: {c[1]: c[3] for c in ask(cmd="status")["caps"]}[MP] > 1400)
     wait("the other app closes after a minute", lambda: not running("galculator"), 90); time.sleep(5); wait("the app with more time stays", lambda: running("mousepad")); kid("(lintime >/dev/null 2>&1 &)"); time.sleep(3); shot("time-window")
+if "filter" in parts:
+    print("ADULT FILTER"); fresh(); db("PATCH", C + "/rules", {"from": "00:00", "to": "00:00", "weekday": 1440, "weekend": 1440, "adult": False}); fs = lambda: (db("GET", S + "/info") or {}).get("filter"); ip = lambda n: sh(f"getent ahostsv4 {n} | head -1 | cut -d' ' -f1"); T = "nudity.testcategory.com"
+    wait("off: the test site is reachable", lambda: fs() == "off" and ip(T) not in ("", "0.0.0.0"), 70); db("PUT", C + "/rules/adult", True); wait("on: the panel sees that it works", lambda: fs() == "on", 60) or sys.exit(1); wait("the test site is blocked", lambda: ip(T) == "0.0.0.0", 70); wait("ordinary sites open", lambda: sh("curl -s -o /dev/null -m 8 -w '%{http_code}' https://example.org") == "200")
+    q = "import sys; sys.path.insert(0, '/opt/lintime/current'); from lintime import family as f; import socket, struct; n, h, k = sys.argv[1:]; m = f.question(n); s = socket.socket(type=socket.SOCK_STREAM if k == 'tcp' else socket.SOCK_DGRAM); s.settimeout(6); s.connect((h, 53)); s.sendall((struct.pack('!H', len(m)) if k == 'tcp' else b'') + m); r = s.recv(4096); r = (r if len(r) > 2 else s.recv(4096)) if k == 'tcp' and len(r) <= 2 else r[2:] if k == 'tcp' else r; print('blocked' if f.blocked_ip(r, m) else 'no such name' if r[3] & 15 == 3 else 'open')"
+    look = lambda n, h, k="udp": sh(f'cd /tmp; runuser -u dete -- python3 -c "{q}" {n} {h} {k}')
+    for h, k in (("8.8.8.8", "udp"), ("8.8.8.8", "tcp"), ("1.1.1.1", "udp")): wait(f"asking {h} directly ({k}) does not go around it", lambda: look(T, h, k) == "blocked")
+    wait("Firefox is told to keep to the system", lambda: look("use-application-dns.net", "8.8.8.8") == "no such name"); wait("other encrypted lookups are closed", lambda: sh("curl -s -o /dev/null -m 5 https://1.1.1.1/dns-query; echo $?") == "7" and sh("curl -s -o /dev/null -m 5 https://dns.google/; echo $?") == "6")
+    wait("the child cannot switch it off", lambda: "ermitted" in sh("runuser -u dete -- nft delete table inet lintime 2>&1")); sh("nft delete table inet lintime"); wait("if something removes it, it comes back", lambda: ip(T) == "0.0.0.0" and "lintime" in sh("nft list tables"), 45)
+    sh("systemctl kill -s KILL lintime"); wait("a crash never leaves the computer without internet", lambda: ip("example.org") != ""); wait("and the filter returns", lambda: ip(T) == "0.0.0.0" and "lintime" in sh("nft list tables"), 45)
+    sh("nft add table inet cut; nft 'add chain inet cut o { type filter hook output priority -200; }'; nft add rule inet cut o tcp dport 853 drop"); wait("Cloudflare gone: the panel says it does not work", lambda: fs() == "bad", 110); wait("and the internet still works", lambda: sh("curl -s -o /dev/null -m 8 -w '%{http_code}' https://example.org") == "200", 30)
+    sh("nft delete table inet cut"); wait("Cloudflare back: it works again", lambda: fs() == "on", 60); db("PUT", C + "/rules/adult", False); wait("switched off, everything is as before", lambda: fs() == "off" and "lintime" not in sh("nft list tables") and ip(T) not in ("", "0.0.0.0"), 70)
 print("problems:", bad); sys.exit(bool(bad))
