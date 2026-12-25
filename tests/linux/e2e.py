@@ -14,7 +14,7 @@ def kid(c): return sh(f"cd /home/dete; runuser -u dete -- env DISPLAY=:1 HOME=/h
 def start(name, cmd): kid(f"systemd-run --user --scope --unit=app-{name}-{int(time.time()*1000)%100000} {cmd} >/dev/null 2>&1 &")
 def ask(**k): return json.loads(kid("python3 -I -c \"import sys,json; sys.path.insert(0,\\\"/opt/lintime/current\\\"); from lintime.common import call; print(json.dumps(call(**json.loads(sys.argv[1]))))\" " + json.dumps(json.dumps(k))))
 def shot(n): sh("DISPLAY=:1 import -window root /root/s.png"); subprocess.run(["docker", "cp", "-q", "lintime-preview:/root/s.png", f"{SHOT}/{n}.png"])
-def fresh(): db("PUT", C + "/locked", True); time.sleep(1.5); db("PUT", C + "/locked", None)  # a lock from the panel ends any earlier 30 minutes
+def fresh(): [db("PUT", f"{C}/{k}", None) for k in ("late", "extra", "rules/perDay", "rules/days")]; db("PUT", C + "/locked", True); time.sleep(1.5); db("PUT", C + "/locked", None)  # a lock from the panel ends any earlier 30 minutes
 def wait(what, f, sec=12):
     global bad; t = time.time(); v = None
     while time.time() - t < sec:
@@ -24,7 +24,7 @@ def wait(what, f, sec=12):
         time.sleep(.5)
     bad += 1; print(f"  NO  {what}", flush=True)
 running = lambda n: sh(f"pgrep -x {n}") != ""
-parts = sys.argv[1:] or ["lock", "apps", "ask", "view", "sites", "new", "always", "lin", "school"]
+parts = sys.argv[1:] or ["lock", "apps", "ask", "view", "sites", "new", "always", "lin", "school", "time"]
 if "lock" in parts:
     print("LOCK"); start("org.xfce.mousepad", "mousepad"); wait("app is open", lambda: running("mousepad")); db("PUT", C + "/locked", True)
     wait("lock screen covers the desktop", lambda: "LinTime" in kid("xdotool getactivewindow getwindowname") and ask(cmd="status")["lock"] == "manual")
@@ -73,4 +73,21 @@ if "school" in parts:
     db("PUT", C + "/rules/school", {"on": False, "what": "only", "days": days}); time.sleep(3); wait("switched off, it does nothing", lambda: ask(cmd="status")["lock"] is None); db("PUT", C + "/rules/school/on", True); wait("switched on, only always allowed things work", lambda: ask(cmd="status")["lock"] == "school" and title() == "LinTime"); time.sleep(1); shot("school")
     other = f"d{int(sh('date +%u')) % 7 + 1}"; db("PUT", C + "/rules/school/days", {other: {"all": True}}); wait("other days are not affected", lambda: ask(cmd="status")["lock"] is None); db("PUT", C + "/rules/school", {"on": True, "what": "list", "days": days, "sites": {"youtube,com": True}}); wait("or only the picked sites are blocked, the rest works", lambda: "www.youtube.com" in sh("cat /etc/hosts") and ask(cmd="status")["lock"] is None, 45)
     db("PUT", C + "/rules/school", None); wait("programs continue after everything", lambda: not paused("mousepad")); wait("youtube is open again", lambda: "youtube" not in sh("cat /etc/hosts"), 45)
+if "time" in parts:
+    print("TIME"); fresh(); day = sh("date +%F"); wd = f"d{sh('date +%u')}"; MP, GC = "org,xfce,mousepad", "galculator"; [db("PUT", f"{C}/{k}", None) for k in ("late", "extra", "bonus", "rules/always", "rules/school", "rules/perDay", "rules/days")]
+    db("PATCH", C + "/rules", {"from": "00:00", "to": "00:00", "weekday": 1440, "weekend": 1440, "allowAsk": True, "askInstall": False, "apps": {MP: 60, GC: 60}}); time.sleep(3)
+    def answer(f, more, n):
+        rid = wait("the parent sees the request", lambda: [k for k, r in (db("GET", S + "/requests") or {}).items() if f(r) and k not in (db("GET", C + "/answers") or {})])
+        if rid: db("PATCH", C, {f"answers/{rid[0]}": {"ok": True, "minutes": n, "at": {".sv": "timestamp"}}, **more})
+    wait("each day has its own time and hours", lambda: (db("PATCH", C + "/rules", {"perDay": True, "days": {wd: {"min": 77, "from": "00:00", "to": "00:00"}}}), time.sleep(1), ask(cmd="status")["limit"] == 77 * 60)[2])
+    wait("nonsense amounts are refused", lambda: all(ask(cmd="ask", type="time", minutes=m).get("error") == "bad" for m in (0, -5, 721, "9", 1.5, True)))
+    db("PATCH", f"{C}/rules/days/{wd}", {"from": "00:00", "to": "00:01"}); wait("outside the hours it locks", lambda: ask(cmd="status")["lock"] == "hours" and title() == "LinTime"); time.sleep(1); shot("time-lock"); kid("xdotool mousemove 5 5")
+    wait("the child asks for 1 h 25 min", lambda: ask(cmd="ask", type="time", minutes=85).get("ok")); answer(lambda r: r["type"] == "time" and r["minutes"] == 85, {f"bonus/{day}": 20, "late": int(time.time() * 1000) + 20 * 60000}, 20); wait("the parent allows 20 min and it opens, even outside the hours", lambda: ask(cmd="status")["lock"] is None and ask(cmd="status")["limit"] == 97 * 60)
+    db("PUT", C + "/late", int(time.time() * 1000) + 4000); time.sleep(6); wait("and locks again when they run out", lambda: ask(cmd="status")["lock"] == "hours"); db("PATCH", f"{C}/rules/days/{wd}", {"to": "00:00"}); wait("open again", lambda: ask(cmd="status")["lock"] is None)
+    sh(f"""systemctl stop lintime; python3 - <<'P'
+import json; p = '/var/lib/lintime/state.json'; s = json.load(open(p)); d = s['days'].setdefault('{day}', {{'total': 0, 'apps': {{}}, 'sites': {{}}}}); d['apps'].update({{'{MP}': 3600, '{GC}': 3600}}); json.dump(s, open(p, 'w'))
+P
+systemctl start lintime"""); wait("two apps have used up their hour", lambda: {c[1]: c[3] for c in ask(cmd="status")["caps"]} == {MP: 0, GC: 0}, 20); sh("pkill -KILL mousepad; pkill -KILL galculator"); start("org.xfce.mousepad", "mousepad"); start("galculator", "galculator"); wait("both are open", lambda: running("mousepad") and running("galculator"))
+    wait("the child asks for more in one app", lambda: ask(cmd="ask", type="more", kind="apps", key=MP, minutes=25).get("ok")); wait("not for an app without a limit", lambda: ask(cmd="ask", type="more", kind="apps", key="debian-xterm", minutes=25).get("error") == "bad"); answer(lambda r: r["type"] == "more", {f"extra/{day}/apps/{MP}": 25}, 25); wait("only that app gets more", lambda: {c[1]: c[3] for c in ask(cmd="status")["caps"]}[MP] > 1400)
+    wait("the other app closes after a minute", lambda: not running("galculator"), 90); time.sleep(5); wait("the app with more time stays", lambda: running("mousepad")); kid("(lintime >/dev/null 2>&1 &)"); time.sleep(3); shot("time-window")
 print("problems:", bad); sys.exit(bool(bad))

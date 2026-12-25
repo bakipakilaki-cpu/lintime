@@ -26,6 +26,7 @@ CSS = b"""
 .lt button.key{font-size:25px;font-weight:500;border-color:#c5d0ca;border-radius:8px;padding:4px}.lt button.op{background:#0b5d3b;color:#fff;border-color:#0b5d3b}.lt button.op:hover{background:#127048}.lt button.fn{background:#e1e8e4}.lt button.eq{background:#b4f05a;border-color:#7fae36;font-weight:700}
 .lt .book{background:#fff;border-right:1px solid #d3dcd7;padding-top:14px}.lt .row{border:0;border-bottom:1px solid #dce6f2;border-radius:0;min-height:46px;padding:0 24px;font-size:18px;font-weight:400}.lt .row .b{font-weight:700}.lt button.flat{border:0;padding:4px;color:#0b5d3b}
 .tag{background:#c9f584;border-radius:0}.tag label{color:#12211a;font-weight:700;font-size:15px;padding:7px 14px}
+.lk spinbutton,.dk spinbutton,.lt spinbutton{background:#fff;color:#12211a;border:1px solid #7d8d84;border-radius:6px;min-height:42px;box-shadow:none}.lk spinbutton entry,.dk spinbutton entry,.lt spinbutton entry{background:transparent;border:0;min-height:40px;padding:0 10px}.lk spinbutton button,.dk spinbutton button,.lt spinbutton button{background:transparent;color:#12211a;border:0;border-left:1px solid #d3dcd7;border-radius:0;padding:0 11px}
 """
 Gtk = Gdk = GLib = None
 def gtk():
@@ -62,8 +63,17 @@ def logo(size):
 def ask(kind, out, **kw):
     try: r = call("ask", type=kind, **kw)
     except OSError: out.set_text(t("off")); return False
-    if r.get("ok"): out.set_text(t("asked", dur(kw["minutes"])) if kind == "time" else t("sent")); return True
+    if r.get("ok"): out.set_text(t("asked", dur(kw["minutes"])) if "minutes" in kw else t("sent")); return True
     out.set_text(t({"no_ask": "no_ask", "bad_pkg": "bad_pkg", "too_many": "too_many"}.get(r.get("error"), "off"))); return False
+
+def asker(out, target=lambda: None, cls="pri"):
+    """Quick amounts, and a field for any other amount. The parent still has to say yes."""
+    def send(m):
+        if m < 1: out.set_text(t("pick")); return
+        x = target(); ask("more", out, kind=x[0], key=x[1], minutes=m) if x else ask("time", out, minutes=m)
+    h = Gtk.SpinButton.new_with_range(0, 12, 1); m = Gtk.SpinButton.new_with_range(0, 59, 5); go = lambda: (h.update(), m.update(), send(min(720, h.get_value_as_int() * 60 + m.get_value_as_int())))
+    for s, u in ((h, "h"), (m, "m")): s.set_width_chars(2); s.set_numeric(True); s.get_accessible().set_name(t(u))
+    return box(True, 10, box(False, 10, *[button(dur(x), lambda x=x: send(x)) for x in (15, 30, 60)]), label(t("own_time")), box(False, 8, h, label(t("h")), m, label(t("m")), button(t("send"), go, cls)))
 
 class Lock:
     """Covers every monitor while the computer is locked."""
@@ -103,10 +113,10 @@ class Lock:
     def covering(self): return bool(self.wins) and any(w.is_active() or w.has_toplevel_focus() for w in self.wins)
 
     def words(self, s):
-        a, b = {"time": (dur(s["limit"] / 60), s["from"]), "hours": (s["from"], s["to"]), "manual": (None, None), "school": (s.get("school"), None)}[s["lock"]]
-        return t("t_" + s["lock"]), t("d_school_all") if s["lock"] == "school" and not a else t("d_" + s["lock"], a, b)
+        a, b = {"time": (dur(s["limit"] / 60), s["next"]), "hours": (s["from"], s["to"]), "manual": (None, None), "school": (s.get("school"), None)}[s["lock"]]
+        return t("t_" + s["lock"]), t("d_school_all") if s["lock"] == "school" and not a else t("d_next", a) if s["lock"] == "hours" and a == b else t("d_" + s["lock"], a, b)
     def more(self, s, right):
-        out = label("", "warn"); row = box(False, 10, *[button(dur(m), lambda m=m: ask("time", out, minutes=m)) for m in (15, 30, 60)]); wait = [r for r in s["waiting"] if r["type"] == "time"]
+        out = label("", "warn"); row = asker(out, cls="lime"); wait = [r for r in s["waiting"] if r["type"] == "time"]
         if wait: out.set_text(t("asked", dur(wait[0]["minutes"])))
         for w in (label(t("ask_more"), "h2"), row, out): right.pack_start(w, False, False, 0)
     def code(self, right, cls):
@@ -219,7 +229,12 @@ def open_time():
     left = styled(box(True, 12, label(t("today"), "h2"), apps), "sheet"); mid = styled(box(True, 12, label(t("week"), "h2"), bars(s["week"])), "sheet"); left.set_hexpand(True); mid.set_hexpand(True)
     page = box(True, 18, label(t("my_time"), "h1"), top, box(False, 18, left, mid)); page.set_border_width(24)
     for c in page.get_children()[2].get_children(): page.get_children()[2].child_set_property(c, "expand", True); page.get_children()[2].child_set_property(c, "fill", True)
-    if s["allowAsk"]: page.pack_start(styled(box(True, 12, label(t("ask_more"), "h2"), box(False, 10, *[button(dur(m), lambda m=m: ask("time", out, minutes=m)) for m in (15, 30, 60)])), "sheet"), False, False, 0)
+    if s["allowAsk"]:
+        sheet = box(True, 12, label(t("ask_more"), "h2")); caps = s["caps"]; pick = Gtk.ComboBoxText(); pick.append_text(t("whole"))
+        for c in caps: pick.append_text(t("cap_left", c[2], dur(c[3] / 60)))
+        pick.set_active(0)
+        if caps: lb = label(t("what_for")); lb.set_mnemonic_widget(pick); pick.set_halign(Gtk.Align.START); sheet.pack_start(lb, False, False, 0); sheet.pack_start(pick, False, False, 0)
+        sheet.pack_start(asker(out, lambda: caps[pick.get_active() - 1] if pick.get_active() > 0 else None), False, False, 0); page.pack_start(styled(sheet, "sheet"), False, False, 0)
     if s["askInstall"]:
         e = Gtk.Entry(placeholder_text=t("app_name")); n = Gtk.Entry(placeholder_text=t("note"), max_length=300)
         def send():
@@ -237,4 +252,4 @@ def open_time():
         try: fill(call("status"))
         except (OSError, KeyError): pass
         return True
-    fill(s); GLib.timeout_add_seconds(10, again); w.show_all(); Gtk.main(); return 0
+    fill(s); GLib.timeout_add_seconds(10, again); w.show_all(); GLib.timeout_add(150, lambda: (w.set_focus(None), sc.get_vadjustment().set_value(0)) and False); Gtk.main()  # start at the top, not at the first field; return 0

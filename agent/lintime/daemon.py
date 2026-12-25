@@ -6,9 +6,16 @@ from .common import CONFIG, DEFAULT_RULES, ROOT, RUN, SOCK, STATE, dec, dur, enc
 
 TICK = float(os.environ.get("LINTIME_TICK", "2")); IDLE = 300; GRACE = 60
 
+def day_rule(rules, day):
+    """What applies on this date: minutes, from, to. A parent may give every weekday its own."""
+    d = dt.date.fromisoformat(day); x = rules["days"].get(f"d{d.isoweekday()}")
+    return x or {"min": rules["weekend" if d.weekday() >= 5 else "weekday"], "from": rules["from"], "to": rules["to"]}
 def limit_for(rules, day, bonus):
-    wk = dt.date.fromisoformat(day).weekday() >= 5
-    return int(rules["weekend" if wk else "weekday"]) + int((bonus or {}).get(day, 0))
+    n = (bonus or {}).get(day, 0); return max(0, int(day_rule(rules, day)["min"]) + (int(n) if isinstance(n, (int, float)) else 0))
+def closing(h, when):
+    """Seconds until the allowed hours end."""
+    if h["from"] == h["to"]: return float("inf")
+    a, b = map(int, h["to"].split(":")); return (a * 3600 + b * 60 - when.hour * 3600 - when.minute * 60 - when.second) % 86400
 def in_hours(rules, hm):
     a, b = rules["from"], rules["to"]
     return True if a == b else (a <= hm < b) if a < b else (hm >= a or hm < b)
@@ -29,6 +36,8 @@ def clean_rules(r):
     al = r.get("always") if isinstance(r.get("always"), dict) else {}; o["always"] = {"apps": on(al.get("apps")), "urls": [dec(u) for u in on(al.get("urls"))]}
     sc = r.get("school") if isinstance(r.get("school"), dict) else {}; hm = lambda x: isinstance(x, str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", x); days = sc.get("days") if isinstance(sc.get("days"), dict) else {}
     o["school"] = {"on": sc.get("on") is True, "only": sc.get("what") != "list", "apps": on(sc.get("apps")), "sites": [dec(u) for u in on(sc.get("sites"))], "days": {k: ("00:00", "00:00") if d.get("all") is True else (d["from"], d["to"]) for k, d in days.items() if isinstance(d, dict) and (d.get("all") is True or hm(d.get("from")) and hm(d.get("to")))}}
+    pd = r.get("days") if r.get("perDay") is True and isinstance(r.get("days"), dict) else {}
+    o["days"] = {k: {"min": int(d["min"]), "from": d["from"], "to": d["to"]} for k, d in pd.items() if isinstance(d, dict) and isinstance(d.get("min"), (int, float)) and 0 <= d["min"] <= 1440 and hm(d.get("from")) and hm(d.get("to"))}
     return o
 def school_now(rules, when):
     """(from, to) while school mode runs. Days are d1 (Monday) to d7; a parent may leave it off completely."""
@@ -50,12 +59,21 @@ class Daemon:
     def today(self): return dt.date.today().isoformat()
     def day(self): return self.days.setdefault(self.today(), {"total": 0, "apps": {}, "sites": {}})
     def limit(self): return limit_for(self.rules, self.today(), self.control.get("bonus") if isinstance(self.control.get("bonus"), dict) else {})
+    def plus(self, kind, k):
+        """Minutes the parent added today for one app or website."""
+        x = self.control.get("extra")
+        for p in (self.today(), kind, k): x = x.get(p) if isinstance(x, dict) else None
+        return int(x) if isinstance(x, (int, float)) else 0
+    def late(self):
+        """Seconds the parent still lets the child stay outside the allowed hours."""
+        v = self.control.get("late"); n = v / 1000 - time.time() if isinstance(v, (int, float)) else 0; return n if 0 < n <= 86400 else 0
+    def hours(self): return day_rule(self.rules, self.today())
     def left(self): return self.limit() * 60 - self.day()["total"]
     def reason(self):
         if time.time() < self.until: return None
         if self.control.get("locked") is True: return "manual"
         if self.rules["school"]["only"] and school_now(self.rules, dt.datetime.now()): return "school"
-        if not in_hours(self.rules, time.strftime("%H:%M")): return "hours"
+        if not self.late() and not in_hours(self.hours(), time.strftime("%H:%M")): return "hours"
         return "time" if self.left() <= 0 else None
     # ---- always allowed
     def always(self):
@@ -147,7 +165,7 @@ class Daemon:
         for rid in self.pending():
             a = ans.get(rid)
             if not isinstance(a, dict): continue
-            r = self.reqs[rid]; self.handled.add(rid); ok = a.get("ok") is True; what = dur(r["minutes"]) if r["type"] == "time" else r.get("name") or r.get("pkg")
+            r = self.reqs[rid]; self.handled.add(rid); ok = a.get("ok") is True; n = a.get("minutes"); mins = dur(n if isinstance(n, (int, float)) and ok else r["minutes"]) if "minutes" in r else ""; what = mins if r["type"] == "time" else f"{r['name']}, {mins}" if r["type"] == "more" else r.get("name") or r.get("pkg")
             self.tell(t("n_yes" if ok else "n_no", what))
             if ok and r["type"] == "app": self.approved.add(r["app"])
             if ok and r["type"] == "install": threading.Thread(target=self.install, args=(r["pkg"], what), daemon=True).start()
@@ -160,7 +178,7 @@ class Daemon:
         if r["blockTerminal"] and a["terminal"]: return "block"
         if not r["school"]["only"] and k in r["school"]["apps"] and k not in r["always"]["apps"] and time.time() > self.until and school_now(r, dt.datetime.now()): return "school"
         if m == 0: return "block"
-        return "time" if m and day["apps"].get(k, 0) >= m * 60 else None
+        return "time" if m and day["apps"].get(k, 0) >= (m + self.plus("apps", k)) * 60 else None
     def kill(self, pids, procs):
         for p in pids:
             try:  # the same process, not one that reused the number
@@ -191,7 +209,7 @@ class Daemon:
         return procs
     # ---- websites
     def sites_now(self):
-        day = self.day(); r = self.rules; out = {dec(k) for k, m in r["sites"].items() if m == 0 or day["sites"].get(k, 0) >= m * 60}
+        day = self.day(); r = self.rules; out = {dec(k) for k, m in r["sites"].items() if m == 0 or day["sites"].get(k, 0) >= (m + self.plus("sites", k)) * 60}
         return out | set(r["school"]["sites"]) if not r["school"]["only"] and time.time() > self.until and school_now(r, dt.datetime.now()) else out
     def police_sites(self, site, procs, app):
         now = time.monotonic(); blocked = self.sites_now()
@@ -222,7 +240,8 @@ class Daemon:
                 if not free: d["total"] += dt_s  # always allowed things do not use up the day
                 if app: d["apps"][app] = d["apps"].get(app, 0) + dt_s
                 if site: k = enc(re.sub(r"^(www|m)\.", "", site)); d["sites"][k] = d["sites"].get(k, 0) + dt_s; site = dec(k)
-            left = self.left()
+            left = self.left(); now = dt.datetime.now()  # the day's minutes or the allowed hours, whichever ends first
+            if time.time() >= self.until: left = min(left, max(self.late(), closing(self.hours(), now) if in_hours(self.hours(), now.strftime("%H:%M")) else 0))
             for m in (10, 5, 1):
                 if using and 0 < left <= m * 60 and (self.today(), m, self.limit()) not in self.warned: self.warned.add((self.today(), m, self.limit())); self.warned |= {(self.today(), x, self.limit()) for x in (10, 5, 1) if x > m}; self.tell(t("n_left", dur(max(1, round(left / 60))))) ; break
             if active and not why: procs = self.police(app)
@@ -264,8 +283,10 @@ class Daemon:
             d = self.day(); why = self.reason(); r = self.rules
             name = lambda k: self.catalog[k]["name"] if k in self.catalog else dec(k)
             week = [(dt.date.today() - dt.timedelta(days=6 - i)) for i in range(7)]
-            al = self.always(); sc = school_now(r, dt.datetime.now())
-            return {"limited": self.limited(why), "allowed": [[k, self.catalog[k]["name"], self.catalog[k]["icon"]] for k in sorted(al)], "running": sorted(self.running()) if self.limited(why) else [], "lin": bool(r["always"]["urls"]), "school": None if not sc else "" if sc[0] == sc[1] else sc[1], "lang": self.control.get("lang") or self.cfg.get("lang", "sr"), "used": int(d["total"]), "limit": self.limit() * 60, "left": max(0, -int(-self.left() // 60) * 60), "lock": why, "from": r["from"], "to": r["to"], "allowAsk": r["allowAsk"], "askInstall": r["askInstall"], "waiting": [self.reqs[k] for k in self.pending()][-5:], "apps": [[name(k), int(v)] for k, v in sorted(d["apps"].items(), key=lambda x: -x[1])[:8] if v >= 30], "week": [[x.weekday(), int(self.days.get(x.isoformat(), {}).get("total", 0))] for x in week], "viewing": self.viewing()}
+            al = self.always(); sc = school_now(r, dt.datetime.now()); h = self.hours(); tom = day_rule(r, (dt.date.today() + dt.timedelta(days=1)).isoformat())
+            if h["from"] < h["to"] <= time.strftime("%H:%M"): h = tom  # today is over, so say when it opens next
+            caps = [[kind, k, name(k) if kind == "apps" else dec(k), max(0, int((m + self.plus(kind, k)) * 60 - d[kind].get(k, 0)))] for kind in ("apps", "sites") for k, m in sorted(r[kind].items()) if m > 0 and k not in al]
+            return {"limited": self.limited(why), "allowed": [[k, self.catalog[k]["name"], self.catalog[k]["icon"]] for k in sorted(al)], "running": sorted(self.running()) if self.limited(why) else [], "lin": bool(r["always"]["urls"]), "school": None if not sc else "" if sc[0] == sc[1] else sc[1], "lang": self.control.get("lang") or self.cfg.get("lang", "sr"), "used": int(d["total"]), "limit": self.limit() * 60, "left": max(0, -int(-self.left() // 60) * 60), "lock": why, "from": h["from"], "to": h["to"], "next": tom["from"], "caps": caps, "allowAsk": r["allowAsk"], "askInstall": r["askInstall"], "waiting": [self.reqs[k] for k in self.pending()][-5:], "apps": [[name(k), int(v)] for k, v in sorted(d["apps"].items(), key=lambda x: -x[1])[:8] if v >= 30], "week": [[x.weekday(), int(self.days.get(x.isoformat(), {}).get("total", 0))] for x in week], "viewing": self.viewing()}
     def viewing(self):
         v = self.control.get("viewing"); return isinstance(v, (int, float)) and abs(time.time() * 1000 - v) < 30000
     def handle(self, m, uid):
@@ -296,9 +317,15 @@ class Daemon:
             with self.lock:
                 if len(self.pending()) >= 5: return {"error": "too_many"}
                 note = str(m.get("note") or "")[:300]
-                if m.get("type") == "time":
+                if m.get("type") in ("time", "more"):
                     if not self.rules["allowAsk"]: return {"error": "no_ask"}
-                    if m.get("minutes") not in (15, 30, 60): return {"error": "bad"}
+                    if type(m.get("minutes")) is not int or not 1 <= m["minutes"] <= 720: return {"error": "bad"}
+                if m.get("type") == "more":  # for one app or website that has its own limit
+                    kind, k = m.get("kind"), str(m.get("key") or "")
+                    if kind not in ("apps", "sites") or not self.rules[kind].get(k): return {"error": "bad"}
+                    if any(self.reqs[i].get("key") == k for i in self.pending()): return {"error": "too_many"}
+                    self.request({"type": "more", "kind": kind, "key": k, "name": self.catalog[k]["name"] if k in self.catalog else dec(k), "minutes": m["minutes"], "day": self.today()}); return {"ok": True}
+                if m.get("type") == "time":
                     if any(self.reqs[k]["type"] == "time" for k in self.pending()): return {"error": "too_many"}
                     self.request({"type": "time", "minutes": m["minutes"], "day": self.today(), **({"note": note} if note else {})}); return {"ok": True}
                 if m.get("type") == "site":

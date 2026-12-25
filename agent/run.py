@@ -29,6 +29,9 @@ def main():
         def f():
             from lintime import apps, browser, calc, cloud, common, daemon, session, setup, system, ui, update
             assert daemon.limit_for(daemon.clean_rules(None), "2026-12-25", {"2026-12-25": 15}) == 135
+            import datetime; pd = daemon.clean_rules({"perDay": True, "days": {"d5": {"min": 95, "from": "15:00", "to": "19:30"}, "d6": {"min": "x"}}})
+            assert daemon.limit_for(pd, "2026-12-25", {}) == 95 and daemon.limit_for(pd, "2026-12-26", {}) == 180 and daemon.limit_for(pd, "2026-12-25", {"2026-12-25": -200}) == 0
+            assert daemon.closing(daemon.day_rule(pd, "2026-12-25"), datetime.datetime(2026, 12, 25, 19, 25)) == 300
             assert daemon.in_hours({"from": "20:00", "to": "06:00"}, "23:10") and not daemon.in_hours({"from": "08:00", "to": "21:00"}, "21:00")
             assert [calc.result(x) for x in ("7 + 5 × 2", "0,1 + 0,2", "100 ÷ 8", "5 ÷ 0", "−12 + 20")] == ["17", "0,3", "12,5", None, "8"]
             m = lambda u, *e: browser.match(u, e)

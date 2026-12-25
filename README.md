@@ -20,11 +20,12 @@ Remove with `sudo lintime uninstall`, or from the dashboard.
 
 ## What it does
 
-- Daily limit, allowed hours, limits and blocks per app and per website, terminal block.
+- Daily limit and allowed hours, the same for all days or different for each one, down to the minute; limits and blocks per app and per website, terminal block.
 - **Lin Desktop** replaces the screen when time is up or school mode is on. It holds only the things a parent marked *always allowed*.
 - **Lin Browser** opens only the websites on the parent's list. **Lin Calculator** is included.
 - School mode by weekday, all day or between two times. Optional.
-- The child can ask for time, a website or a new program; the parent answers from the dashboard.
+- The child can ask for any amount of time, for the computer or for one app, for a website or a new program. The parent answers from the dashboard and can allow less or more than asked.
+- History by day and week, with the average compared to the week before.
 - The parent can view the screen, never control it. The child always sees a label while that happens.
 - Several computers per family, and several parents or guardians, each with their own email and code.
 - Signed automatic updates from GitHub Releases.
