@@ -1,0 +1,11 @@
+node_modules/
+dist/
+keys/*.pem
+!keys/release.pub.pem
+*.log
+.firebase/
+__pycache__/
+.DS_Store
+release/
+web/public/install.sh
+tests/linux/vm/local-logins.txt

@@ -1,0 +1,12 @@
+[Unit]
+Description=Browser preview of the test screen
+After=desktop.service
+[Service]
+Environment=HOME=/root
+ExecStartPre=/bin/bash -c 'for i in $(seq 1 60); do DISPLAY=:1 xdpyinfo >/dev/null 2>&1 && exit 0; sleep .2; done; exit 1'
+ExecStartPre=/bin/bash -c 'pkill x11vnc; x11vnc -display :1 -forever -shared -nopw -localhost -noxdamage -noshm -quiet -bg -o /var/log/vnc.log'
+ExecStart=/usr/bin/websockify --web /usr/share/novnc 6080 127.0.0.1:5900
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

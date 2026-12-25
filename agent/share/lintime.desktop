@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LinTime
+Comment=My screen time
+Comment[sr]=Moje vreme
+Comment[ru]=Моё время
+Exec=/usr/local/bin/lintime
+Icon=lintime
+Categories=Utility;
+StartupWMClass=lintime

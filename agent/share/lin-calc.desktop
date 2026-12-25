@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lin Kalkulator
+Name[en]=Lin Calculator
+Name[ru]=Lin Калькулятор
+Exec=/usr/local/bin/lintime calc
+Icon=lin-calc
+Categories=Utility;Calculator;
+StartupWMClass=lin-calc

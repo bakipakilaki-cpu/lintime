@@ -1,0 +1,5 @@
+FROM lintime-test
+RUN apt-get update -qq && apt-get install -y -qq x11vnc novnc websockify tint2 dunst x11-xserver-utils mousepad galculator epiphany-browser >/dev/null
+COPY start-desktop.sh /usr/local/bin/start-desktop
+COPY desktop.service preview.service /etc/systemd/system/
+RUN chmod 755 /usr/local/bin/start-desktop && systemctl enable desktop preview && printf '#!/bin/sh\nexit 0\n' > /usr/share/novnc/ok && cp /usr/share/novnc/vnc_lite.html /usr/share/novnc/index.html

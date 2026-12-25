@@ -1,0 +1,12 @@
+[Unit]
+Description=Child desktop for tests
+After=systemd-logind.service dbus.service
+[Service]
+User=dete
+PAMName=login
+Environment=XDG_SESSION_TYPE=x11 XDG_SESSION_CLASS=user XDG_CURRENT_DESKTOP=openbox
+ExecStart=/usr/local/bin/start-desktop
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=multi-user.target

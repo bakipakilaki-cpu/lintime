@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lin Browser
+Comment=Always allowed websites
+Comment[sr]=Uvek dozvoljeni sajtovi
+Comment[ru]=Всегда разрешённые сайты
+Exec=/usr/local/bin/lintime browser
+Icon=lin-browser
+Categories=Network;
+StartupWMClass=lin-browser
