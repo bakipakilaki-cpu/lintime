@@ -1,0 +1,1 @@
+{ "uuid": "lintime-login@lintime.web.app", "name": "LinTime login sign", "description": "Shows that LinTime looks after this computer, on the login and lock screens.", "url": "https://lintime.web.app", "session-modes": ["gdm", "unlock-dialog"], "shell-version": ["45", "46", "47", "48", "49", "50"] }

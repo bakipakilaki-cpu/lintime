@@ -63,6 +63,25 @@
         }
       }
     },
+    "confirm": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "(auth != null && auth.uid === $uid && !newData.exists()) || (newData.child('token').isString() && newData.child('token').val().matches(/^[0-9a-f]{64}$/) && root.child('invites').child(newData.child('token').val()).child('uid').val() === $uid && !root.child('invites').child(newData.child('token').val()).child('usedAt').exists() && root.child('invites').child(newData.child('token').val()).child('createdAt').val() > now - 86400000)",
+        ".validate": "newData.hasChildren(['token', 'code', 'at'])",
+        "token": {
+          ".validate": "newData.isString()"
+        },
+        "code": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9]{6}$/)"
+        },
+        "at": {
+          ".validate": "newData.val() === now"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
     "devices": {
       "$id": {
         ".write": "auth != null && !newData.exists() && data.child('owner').val() === auth.uid && auth.token.email_verified === true",

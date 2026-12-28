@@ -29,6 +29,13 @@ test('a link dies after 24 hours and cannot be renewed or backdated', async () =
   await assertFails(db('mama').ref('invites/' + T).set({ uid: 'mama', email: 'm@x.rs', createdAt: TS }));
   await assertFails(db('mama').ref('invites/' + 'b'.repeat(40)).set({ uid: 'mama', email: 'm@x.rs', createdAt: Date.now() + 9e9 }));
 });
+test('the 6-digit code: made with the emailed link, read only by its parent', async () => {
+  const K = 'b'.repeat(64), pin = (o) => ({ token: K, code: '042137', at: TS, ...o }); await seed('invites/' + K, { uid: 'mama', email: 'm@x.rs', createdAt: Date.now() });
+  await assertSucceeds(db().ref('confirm/mama').set(pin())); await assertSucceeds(db('mama', false).ref('confirm/mama').get()); await assertFails(db().ref('confirm/mama').get()); await assertFails(db('zli').ref('confirm/mama').get());
+  await assertFails(db().ref('confirm/zli').set(pin())); await assertFails(db().ref('confirm/mama').set(pin({ token: 'c'.repeat(64) }))); await assertFails(db().ref('confirm/mama').set(pin({ code: '12345' }))); await assertFails(db().ref('confirm/mama').set(pin({ x: 1 }))); await assertFails(db().ref('confirm/mama').remove()); await assertFails(db('zli').ref('confirm/mama').remove());
+  await assertSucceeds(db('mama', false).ref('confirm/mama').remove()); await seed(`invites/${K}/usedAt`, Date.now()); await assertFails(db().ref('confirm/mama').set(pin()));
+  await seed('invites/' + K, { uid: 'mama', email: 'm@x.rs', createdAt: Date.now() - 86400001 }); await assertFails(db().ref('confirm/mama').set(pin()));
+});
 test('the owner can delete the whole device', async () => { await assertSucceeds(db('mama').ref('devices/dev1').remove()); });
 test('an unconfirmed parent gets one computer and no dashboard', async () => {
   await seed('devices/dev2/owner', 'mama'); await seed('devices/dev3/owner', 'mama'); const m = db('mama', false);

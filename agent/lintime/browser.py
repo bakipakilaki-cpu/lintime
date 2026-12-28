@@ -51,7 +51,7 @@ def main():
     def back(): view.go_back() if st.get("page") == "web" and view.can_go_back() else go_home()
     def draw():
         for c in home.get_children(): c.destroy()
-        b = ui.box(True, 26, ui.box(False, 18, ui.picture("lin-browser", 64), ui.label(t("lb_home"), "title"))); b.set_border_width(56); urls = sorted(st["s"].get("urls", []))
+        b = ui.box(True, 26, ui.box(False, 18, ui.picture("lin-browser", 64), ui.label(t("lb_home"), "heading"))); b.set_border_width(56); urls = sorted(st["s"].get("urls", []))
         if not urls: b.pack_start(ui.label(t("lb_none")), False, False, 0)
         f = G.FlowBox(selection_mode=G.SelectionMode.NONE, max_children_per_line=3, column_spacing=14, row_spacing=14, homogeneous=True)
         for n, u in enumerate(urls):

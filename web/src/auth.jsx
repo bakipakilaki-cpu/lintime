@@ -22,13 +22,17 @@ export function Login() {
     <div class="col" style="gap:10px;border-top:1px solid var(--line);padding-top:18px"><button type="button" class="btn" disabled={s.busy} onClick={run(async () => { if (!/^\S+@\S+$/.test(email)) { document.querySelector('[name=email]').reportValidity(); return; } auth.languageCode = lang(); try { await sendPasswordResetEmail(auth, email.trim()); } catch (x) { if (x.code !== 'auth/user-not-found') throw x; } setSent(true); })}>{t('forgot')}</button><span class="mut" style="font-size:15px">{t('forgotD')}</span></div>
   </form></Shell>;
 }
+const Pin = ({ err, busy }) => <><Field label={t('pin')} type="text" name="pin" class="pin" inputmode="numeric" autocomplete="one-time-code" maxLength={7} required />{err && <p class="err" role="alert">{err}</p>}<button class="btn pri" disabled={busy}>{t('pinGo')}</button></>;
 // Shown until the address is confirmed; the database refuses the dashboard and further computers until then.
 export function Confirm({ user, done }) {
   const [sent, setSent] = useState(false), [s, run] = useJob();
-  const check = async () => { await user.reload(); if (!auth.currentUser.emailVerified) throw { key: 'notYet' }; await auth.currentUser.getIdToken(true); done(); };
-  useEffect(() => { const f = () => { if (!document.hidden) check().catch(() => {}); }; addEventListener('focus', f); return () => removeEventListener('focus', f); }, []);
-  return <Shell><div class="col"><h1>{t('confirm')}</h1><p>{t('confirmD', user.email)}</p>{s.err && <p class="err" role="alert">{s.err}</p>}
-    <button class="btn pri" disabled={s.busy} onClick={run(check)}>{t('confirmed')}</button>
+  // The page behind the emailed link shows a 6-digit code; it is typed in here, where the parent is signed in.
+  const check = async (e) => {
+    const pin = e.target.pin.value.replace(/\D/g, ''), c = await read(`confirm/${user.uid}`); await user.reload();
+    if (!auth.currentUser.emailVerified) throw { key: 'notYet' }; if (!c || c.code !== pin) throw { key: 'pinBad' };
+    await auth.currentUser.getIdToken(true); await Promise.all([put(`invites/${c.token}/usedAt`, now()), del(`confirm/${user.uid}`)]).catch(console.error); done();
+  };
+  return <Shell><div class="col"><h1>{t('confirm')}</h1><p>{t('confirmD', user.email)}</p><form class="col" onSubmit={run(check)}><Pin err={s.err} busy={s.busy} /></form>
     <button class="btn" aria-live="polite" disabled={s.busy || sent} onClick={run(async () => { const k = token(); await put('invites/' + k, { uid: user.uid, email: user.email, createdAt: now() }); auth.languageCode = lang(); await sendEmailVerification(user, { url: `${location.origin}/ulaz?t=${k}` }); setSent(true); })}>{t(sent ? 'again1' : 'again')}</button>
     <button class="btn" onClick={() => signOut(auth)}>{t('logout')}</button></div></Shell>;
 }
@@ -40,15 +44,23 @@ export function Entry() {
   if (inv === undefined) return <Shell><p>{t('loading')}</p></Shell>;
   if (inv === null) return <Msg title={t('linkBad')} text={t('linkBadD')}><Link to="/panel" class="btn pri">{t('login')}</Link></Msg>;
   if (done) return <Msg title={t('checkMail')} text={t('changeNext')} />;
+  if (tok) return <Code tok={tok} inv={inv} />;
   return <Shell><form class="col" onSubmit={run(async (e) => {
     const user = await enter(inv.email || mail, e.target.code.value);
-    if (tok) { await put(`invites/${tok}/usedAt`, now()); go('/panel'); return; }
     const c = await read(`users/${user.uid}/emailChange`);
     if (!c || c.token !== chg || Date.now() - c.at > DAY) throw { key: 'linkBad' };
     await verifyBeforeUpdateEmail(user, c.email); await del(`users/${user.uid}/emailChange`); setDone(true);
-  })}><h1>{t('mailOk')}</h1><p>{t(chg ? 'enterCodeChange' : 'enterCode')}</p>
+  })}><h1>{t('mailOk')}</h1><p>{t('enterCodeChange')}</p>
     <Field label={t('email')} type="email" autocomplete="username" required value={inv.email || mail} readOnly={!!inv.email} onInput={(e) => setMail(e.target.value)} />
     <Field label={t('code')} type="password" name="code" autocomplete="current-password" required />{s.err && <p class="err" role="alert">{s.err}</p>}<button class="btn pri" disabled={s.busy}>{t('enter')}</button></form></Shell>;
+}
+// Makes the 6-digit code that the parent types on the computer (or in the browser) where LinTime is waiting.
+function Code({ tok, inv }) {
+  const [code, setCode] = useState(''), [s, run] = useJob();
+  const make = run(async () => { const n = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0'); await put(`confirm/${inv.uid}`, { token: tok, code: n, at: now() }); setCode(n); });
+  useEffect(() => { make(); }, []);
+  return <Shell><div class="col"><h1>{t('mailOk')}</h1>{code ? <><p>{t('pinHere')}</p><output class="code6" aria-label={code.split('').join(' ')}>{code.slice(0, 3)} {code.slice(3)}</output><p class="mut">{t('pinSkip')}</p></> : s.err ? <><p class="err" role="alert">{s.err}</p><button class="btn" onClick={make}>{t('pinAgain')}</button></> : <p>{t('loading')}</p>}
+    <Link to="/panel" class="btn">{t('openDash')}</Link></div></Shell>;
 }
 // The page behind a family invitation: /porodica?t=
 export function Join() {

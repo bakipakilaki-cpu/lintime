@@ -51,7 +51,7 @@ class Daemon:
         s = load(STATE, {}) or {}
         self.control = s.get("control") or cfg.get("control") or {}; self.days = s.get("days", {}); self.known = s.get("known"); self.approved = set(s.get("approved", [])); self.reqs = s.get("requests", {}); self.handled = set(s.get("handled", []))
         self.until = s.get("until", 0); self.catalog = {}; self.sent = {}; self.report = {}; self.report_at = 0; self.notes = []; self.helper = None; self.fails = 0; self.wait_until = 0
-        self.locked_since = None; self.warned = set(); self.grace = {}; self.frame = None; self.frame_at = 0; self.dirty = threading.Event(); self.site_icons = set(s.get("site_icons", [])); self.locked = None; self.stray = 0; self.sess = []; self.removed = False; self.last_save = 0; self.own = {}; self.home_on = False; self.lin_host = ""; self.lin_raise = False; self.opened = -99; self.stopped = {}; self.first = True; self.filter = "off"
+        self.locked_since = None; self.warned = set(); self.grace = {}; self.frame = None; self.frame_at = 0; self.dirty = threading.Event(); self.site_icons = set(s.get("site_icons", [])); self.locked = None; self.stray = 0; self.sess = []; self.removed = False; self.last_save = 0; self.own = {}; self.home_on = False; self.lin_host = ""; self.lin_raise = False; self.opened = -99; self.stopped = {}; self.first = True; self.filter = "off"; self.sids = None; self.since = 0
         set_lang(self.control.get("lang") or cfg.get("lang"))
     # ---- facts
     @property
@@ -79,7 +79,7 @@ class Daemon:
     def always(self):
         """Apps that keep working when time is up. Browsers, terminals and programs in the child's own folder never qualify."""
         r = self.rules; return {k for k in r["always"]["apps"] if k in self.catalog and k not in r["apps"] and not any(self.catalog[k][x] for x in ("browser", "terminal", "own"))}
-    def limited(self, why): return bool(why) and why != "manual" and bool(self.always() or self.rules["always"]["urls"])
+    def limited(self, why): return bool(why)  # every lock looks the same: Lin Desktop with the always allowed things, even when that list is empty
     def own_pid(self, k="lin-browser"): p = self.own.get(k); return p.pid if p and p.poll() is None else None
     def own_ok(self, k): return k == "lin-browser" and bool(self.rules["always"]["urls"]) or k in self.always()
     def front(self, rep):
@@ -93,7 +93,7 @@ class Daemon:
         k = A.by_window(cls, self.catalog); return "ok" if k in keep and self.catalog[k]["flatpak"] else "no"  # sandboxed apps report an inner process number
     def covered(self, why, front):
         """Must the lock screen be on top right now?"""
-        return bool(why) and (self.home_on or not self.limited(why) or not (front == "ok" or front == "none" and time.monotonic() - self.opened < 20))
+        return bool(why) and (self.home_on or not (front == "ok" or front == "none" and time.monotonic() - self.opened < 20))
     def hold(self, keep):
         """Pauses everything except the kept apps: whole groups where systemd has them, single processes elsewhere."""
         procs = A.processes(self.uid); ours = {self.helper.pid if self.helper else None, *map(self.own_pid, self.own)}; good = {i for i, p in procs.items() if A.permitted(p, procs, self.catalog, keep)} if keep else set()
@@ -118,7 +118,7 @@ class Daemon:
         """Started from here, not by the child, so the lock knows exactly which program it let through."""
         why = self.reason(); pids = []
         if key in ("lin-browser", "lin-calc"):
-            if why == "manual" or why and not self.own_ok(key): return {"error": "locked"}
+            if why and not self.own_ok(key): return {"error": "locked"}
             if self.own_pid(key): self.lin_raise = True; pids = [self.own_pid(key)]
             else: self.own[key] = self.spawn({"lin-browser": "lin", "lin-calc": "calcwin"}[key])
         elif self.limited(why) and key in self.always():
@@ -221,7 +221,9 @@ class Daemon:
         S.hosts(blocked); S.browsers(blocked)
     # ---- one step
     def step(self, dt_s, slow):
-        self.sess = S.sessions(self.user); active = [s for s in self.sess if s.get("State") == "active"]
+        self.sess = S.sessions(self.user); ids = {s["id"] for s in self.sess}
+        if ids != self.sids: self.sids = ids; self.stray = 0; self.since = time.monotonic()  # a new login starts clean
+        active = [s for s in self.sess if s.get("State") == "active"]
         fresh = time.monotonic() - self.report_at < 8; rep = self.report if fresh else {}
         why = self.reason()
         using = bool(active) and not why and all(s.get("LockedHint") != "yes" for s in active); idle = float(rep.get("idle", 0)) >= IDLE
@@ -237,7 +239,7 @@ class Daemon:
             if idle and not (app and (self.catalog[app]["browser"] or self.catalog[app]["media"])): using = free = False  # videos and gamepads count, an empty chair does not
             if using or free and active:
                 d = self.day()
-                if not free: d["total"] += dt_s  # always allowed things do not use up the day
+                if not free: d["total"] += dt_s; d["out"] = d.get("out", False) or self.left() <= 0  # always allowed things do not use up the day
                 if app: d["apps"][app] = d["apps"].get(app, 0) + dt_s
                 if site: k = enc(re.sub(r"^(www|m)\.", "", site)); d["sites"][k] = d["sites"].get(k, 0) + dt_s; site = dec(k)
             left = self.left(); now = dt.datetime.now()  # the day's minutes or the allowed hours, whichever ends first
@@ -251,25 +253,25 @@ class Daemon:
     def enforce(self, why, active, fresh, rep):
         now = time.monotonic()
         if why:
+            if self.first: self.stopped = {i: p.start for i, p in A.processes(self.uid).items()}  # some were paused before a restart or an update. A frozen group hides which, so all of them get woken later
             if self.locked != why:
                 if not self.locked: self.locked_since = now
-                self.locked = why; self.dirty.set()
-            some = self.limited(why); S.expire(self.user, not some)  # with something allowed the child must be able to get back in
+                self.locked = why; self.home_on = self.home_on or why == "manual"; self.dirty.set()  # a parent's own lock always brings Lin Desktop to the front
             for k in self.own:
-                if self.own_pid(k) and not (some and self.own_ok(k)): self.own[k].terminate()
+                if self.own_pid(k) and not self.own_ok(k): self.own[k].terminate()
             for s in self.sess:
                 if s.get("Type") == "tty": S.run("loginctl", "terminate-session", s["id"])
             if active and any(s.get("Type") in ("x11", "wayland", "mir") for s in active):
-                self.hold(self.always() if some else set())
+                if now - self.since > 20 or fresh: self.hold(self.always())  # a desktop that is still starting must not be paused halfway
                 covered = fresh and (self.report.get("overlay") is True or not self.covered(why, self.front(rep)))
                 self.stray = 0 if covered else self.stray + 1
                 if self.stray * TICK > 14 and all(s.get("LockedHint") != "yes" for s in active):  # our window is missing or hidden: use the system lock screen
-                    [S.run("loginctl", "lock-session", s["id"]) for s in active]
-                    if self.stray * TICK > 90: [S.run("loginctl", "terminate-session", s["id"]) for s in active]
-        elif self.locked or os.path.exists(os.path.join(os.path.dirname(STATE), "expiry.json")) or self.first or self.stopped:
-            procs = A.processes(self.uid); self.wake({i for i, p in procs.items() if p.state == "T"} if self.first else set(self.stopped), procs)
-            self.locked = None; self.home_on = False; self.stray = 0; self.stopped = {}; S.freeze(self.uid, False); S.expire(self.user, False); self.dirty.set()
+                    [S.run("loginctl", "lock-session", s["id"]) for s in active]; self.stray = 0  # after unlocking, the window gets a new chance; nobody is thrown out
+        elif self.locked or self.first or self.stopped:
+            procs = A.processes(self.uid); self.wake(set(procs) if self.first else set(self.stopped), procs)
+            self.locked = None; self.home_on = False; self.stray = 0; self.stopped = {}; S.freeze(self.uid, False); self.dirty.set()
         self.first = False
+        if os.path.exists(S.EXPIRY): S.open_login()
     def keep_helper(self, active):
         if self.helper and self.helper.poll() is not None: self.helper = None
         if not any(s.get("Type") in ("x11", "wayland", "mir") for s in active):
@@ -286,12 +288,19 @@ class Daemon:
             al = self.always(); sc = school_now(r, dt.datetime.now()); h = self.hours(); tom = day_rule(r, (dt.date.today() + dt.timedelta(days=1)).isoformat())
             if h["from"] < h["to"] <= time.strftime("%H:%M"): h = tom  # today is over, so say when it opens next
             caps = [[kind, k, name(k) if kind == "apps" else dec(k), max(0, int((m + self.plus(kind, k)) * 60 - d[kind].get(k, 0)))] for kind in ("apps", "sites") for k, m in sorted(r[kind].items()) if m > 0 and k not in al]
-            return {"limited": self.limited(why), "allowed": [[k, self.catalog[k]["name"], self.catalog[k]["icon"]] for k in sorted(al)], "running": sorted(self.running()) if self.limited(why) else [], "lin": bool(r["always"]["urls"]), "school": None if not sc else "" if sc[0] == sc[1] else sc[1], "lang": self.control.get("lang") or self.cfg.get("lang", "sr"), "used": int(d["total"]), "limit": self.limit() * 60, "left": max(0, -int(-self.left() // 60) * 60), "lock": why, "from": h["from"], "to": h["to"], "next": tom["from"], "caps": caps, "allowAsk": r["allowAsk"], "askInstall": r["askInstall"], "waiting": [self.reqs[k] for k in self.pending()][-5:], "apps": [[name(k), int(v)] for k, v in sorted(d["apps"].items(), key=lambda x: -x[1])[:8] if v >= 30], "week": [[x.weekday(), int(self.days.get(x.isoformat(), {}).get("total", 0))] for x in week], "viewing": self.viewing()}
+            return {"limited": self.limited(why), "allowed": [[k, self.catalog[k]["name"], self.catalog[k]["icon"]] for k in sorted(al)], "running": sorted(self.running()) if self.limited(why) else [], "lin": bool(r["always"]["urls"]), "school": None if not sc else "" if sc[0] == sc[1] else sc[1], "lang": self.control.get("lang") or self.cfg.get("lang", "sr"), "used": int(d["total"]), "limit": self.limit() * 60, "left": max(0, -int(-self.left() // 60) * 60), "lock": why, "from": h["from"], "to": h["to"], "next": tom["from"], "caps": caps, "allowAsk": r["allowAsk"], "askInstall": r["askInstall"], "waiting": [self.reqs[k] for k in self.pending()][-5:], "apps": [[name(k), int(v)] for k, v in sorted(d["apps"].items(), key=lambda x: -x[1])[:8] if v >= 30], "week": [[x.weekday(), int(self.days.get(x.isoformat(), {}).get("total", 0))] for x in week], "viewing": self.viewing(), "stars": self.stars()}
+    def stars(self):
+        """The last 7 days: 'yes' when the child stopped before the time ran out, 'now' for today while that is still possible."""
+        out = []; b = self.control.get("bonus"); b = b if isinstance(b, dict) else {}
+        for i in range(6, -1, -1):
+            x = dt.date.today() - dt.timedelta(days=i); k = x.isoformat(); d = self.days.get(k) or {}; lim = limit_for(self.rules, k, b) * 60; won = d.get("total", 0) >= 60 and not d.get("out") and d["total"] < lim
+            out.append([x.weekday(), "no" if not won else "now" if not i else "yes"])
+        return out
     def viewing(self):
         v = self.control.get("viewing"); return isinstance(v, (int, float)) and abs(time.time() * 1000 - v) < 30000
     def handle(self, m, uid):
         c = m.get("cmd"); ok = uid in (self.uid, 0)
-        if not ok: return {"error": "denied"}
+        if not ok: return {"error": "denied", "user": self.user, "lang": self.control.get("lang") or self.cfg.get("lang", "sr")}
         if c == "status": return self.status()
         if c == "report":
             with self.lock:
@@ -308,7 +317,7 @@ class Daemon:
             with self.lock:
                 if m.get("host") is not None: self.lin_host = str(m["host"])[:200]
                 up, self.lin_raise = self.lin_raise, False; why = self.reason()
-                return {"lang": self.control.get("lang"), "urls": self.rules["always"]["urls"], "blocked": sorted(self.sites_now()), "raise": up, "close": bool(why) and not self.limited(why)}
+                return {"lang": self.control.get("lang"), "urls": self.rules["always"]["urls"], "blocked": sorted(self.sites_now()), "raise": up, "close": bool(why) and not self.own_ok("lin-browser")}
         if c == "frame":
             f = m.get("data")
             if self.viewing() and isinstance(f, str) and re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/=]{100,390000}", f): self.frame = f; self.dirty.set()

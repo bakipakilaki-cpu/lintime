@@ -15,7 +15,7 @@ class Windows:
         self.Gio, self.GLib = Gio, GLib; self.wayland = bool(os.environ.get("WAYLAND_DISPLAY")) and os.environ.get("XDG_SESSION_TYPE") != "x11"; self.desk = os.environ.get("XDG_CURRENT_DESKTOP", "").upper(); self.kde = None
         try: self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         except GLib.Error: self.bus = None
-        if self.wayland and "GNOME" in self.desk: out("gnome-extensions", "enable", "lintime@lintime.web.app")
+        if self.wayland and "GNOME" in self.desk: [out("gnome-extensions", "enable", x + "@lintime.web.app") for x in ("lintime", "lintime-login")]
         if self.wayland and "KDE" in self.desk and self.bus: self.kwin()
         try: self.xss = ctypes.CDLL("libXss.so.1"); self.x = ctypes.CDLL("libX11.so.6")
         except OSError: self.xss = None
@@ -112,15 +112,19 @@ def main():
     ui.gtk(); G = ui.GLib; win, sites, lock, tag = Windows(), Sites(), ui.Lock(), ui.Tag(); pill = ui.Pill(); st = {"shot": 0, "busy": False, "bad": 0}
     def notify(text): win.dbus("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications", "Notify", G.Variant("(susssasa{sv}i)", ("LinTime", 0, "lintime", "LinTime", text, [], {}, 8000))) or out("notify-send", "-a", "LinTime", "LinTime", text)
     def tick():
+        try: step()
+        except Exception: import traceback; traceback.print_exc()  # one bad moment must not stop the clock for the rest of the day
+        return True
+    def step():
         try: cls, title, pid = win.active() if not lock.wins or not lock.covering() else ("", "", 0)
         except Exception: cls, title, pid = "", "", 0
         try: s = call("report", timeout=3, cls=cls, pid=pid, site=sites.look(title), idle=win.idle(), overlay=lock.covering())
         except (OSError, ValueError):
             st["bad"] += 1
             if st["bad"] > 30: ui.Gtk.main_quit()  # the service is gone; it starts us again when it returns
-            return True
+            return
         st["bad"] = 0
-        if "used" not in s: return True
+        if "used" not in s: return
         set_lang(s["lang"])
         for n in s.get("notes", []): notify(n)
         if s.get("cover"): lock.show(s); (not lock.covering()) and lock.hold()
@@ -132,5 +136,4 @@ def main():
                 f = win.picture()
                 if f: call("frame", timeout=5, data=f)
             except Exception as e: print("screen:", e, flush=True)
-        return True
     G.timeout_add(2000, tick); tick(); ui.Gtk.main(); return 0

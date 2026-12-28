@@ -40,17 +40,47 @@ def session_env(uid):
     if best: best.setdefault("XDG_RUNTIME_DIR", f"/run/user/{uid}")
     return best
 
-# --- the login lock: an expired account cannot log in or leave the lock screen; only the child's account is touched
-def expire(user, on):
-    marker = VAR + "/expiry.json"; old = load(marker)
-    if on and old is None:
-        cur = next((l.split(":")[7] for l in open("/etc/shadow") if l.startswith(user + ":")), "")
-        save(marker, {"user": user, "was": cur}); return run("usermod", "--expiredate", "1", user).returncode == 0
-    if not on and old:
-        r = run("chage", "-E", old["was"] or "-1", old["user"])
-        if r.returncode == 0: os.unlink(marker)
-        return r.returncode == 0
-    return True
+# --- versions before 1.3 closed the child's account while the computer was locked. Now a lock only ends the time, so this opens what they closed
+EXPIRY = VAR + "/expiry.json"
+def open_login():
+    old = load(EXPIRY)
+    if not old: return True
+    was = old.get("was") or "-1"
+    if run("chage", "-E", "-1" if was in ("0", "1") else was, old["user"]).returncode: return False
+    os.unlink(EXPIRY); return True
+
+# --- "Secured by LinTime" on the GNOME login screen
+LOGIN = "lintime-login@lintime.web.app"; GDM_PROFILE, GDM_DB = "/etc/dconf/profile/gdm", "/etc/dconf/db/gdm.d"; OURS = "# LinTime"
+def login_sign(on):
+    """The login screen reads its settings from its own dconf profile. Files that were there before are never changed."""
+    def read(p):
+        try:
+            with open(p) as f: return f.read()
+        except OSError: return None
+    def write(p, txt):
+        if read(p) == txt: return False
+        os.makedirs(os.path.dirname(p), mode=0o755, exist_ok=True)
+        with open(p, "w") as f: f.write(txt)
+        os.chmod(p, 0o644); return True
+    key = GDM_DB + "/90-lintime"; prof = read(GDM_PROFILE); did = False
+    if not on:
+        for p, mine in ((key, True), (GDM_PROFILE, bool(prof) and prof.startswith(OURS))):
+            if mine and os.path.exists(p): os.unlink(p); did = True
+        if did and os.path.isdir(GDM_DB) and not os.listdir(GDM_DB):
+            os.rmdir(GDM_DB)
+            if os.path.exists(GDM_DB[:-2]): os.unlink(GDM_DB[:-2])
+    elif shutil.which("dconf") and (prof or read("/usr/share/dconf/profile/gdm")):
+        if prof is None:
+            lines = read("/usr/share/dconf/profile/gdm").split("\n")
+            if "system-db:gdm" not in lines:
+                lines.insert(1 if lines[0].startswith("user-db") else 0, "system-db:gdm"); did = write(GDM_PROFILE, OURS + "\n" + "\n".join(lines))
+        elif "system-db:gdm" not in prof: return
+        names = [LOGIN]
+        for p in glob.glob(GDM_DB + "/*"):
+            m = None if p == key else re.search(r"^enabled-extensions\s*=\s*\[(.*)\]", read(p) or "", re.M)
+            if m: names += [x for x in re.findall(r"'([^']+)'", m[1]) if x not in names]
+        did = write(key, "[org/gnome/shell]\nenabled-extensions=[%s]\n" % ", ".join(f"'{x}'" for x in names)) or did
+    if did: run("dconf", "update")
 
 # desktop plumbing that allowed apps and a clean shutdown need; an app hiding under such a name is still paused process by process
 SYSTEM_UNIT = re.compile(r"(app-)?(gnome-)?(xdg-|gvfs|dbus|at-spi|pipewire|wireplumber|pulseaudio|ibus|gnome-session|session-manager|session-monitor|org\.gnome\.(Shell|SettingsDaemon|Evolution-alarm)|gsd-|plasma|kwin|gcr|ssh|tracker|localsearch|dconf|evolution-|gnome-keyring|keyring|gpg-agent|snap\.snapd-)")
@@ -145,10 +175,10 @@ def install(pkg):
 
 def undo(user):
     """Puts back everything LinTime changed."""
-    expire(user, False)
+    open_login()
     try: freeze(pwd.getpwnam(user).pw_uid, False)
     except KeyError: pass
-    hosts([]); browsers(None); polkit(None, False); family.lift()
+    hosts([]); browsers(None); polkit(None, False); login_sign(False); family.lift()
 
 def place():
     """Puts icons, menu entries, fonts and the service file where the system looks for them. Runs on install and at every start, so an update brings them too."""
@@ -157,6 +187,7 @@ def place():
     for n in os.listdir(share + "/fonts"): files["fonts/" + n] = "/usr/share/fonts/lintime/" + n
     if os.path.isdir("/usr/share/gnome-shell"):
         for n in os.listdir(share + "/gnome-extension"): files["gnome-extension/" + n] = "/usr/share/gnome-shell/extensions/lintime@lintime.web.app/" + n
+        for n in os.listdir(share + "/gnome-login"): files["gnome-login/" + n] = f"/usr/share/gnome-shell/extensions/{LOGIN}/" + n
     for a, b in files.items():
         with open(f"{share}/{a}", "rb") as f: new = f.read()
         try:
@@ -170,3 +201,4 @@ def place():
         if kind in changed:
             try: subprocess.run(cmd, capture_output=True, timeout=60)
             except (OSError, subprocess.TimeoutExpired): pass
+    if os.path.isdir("/usr/share/gnome-shell"): login_sign(True)

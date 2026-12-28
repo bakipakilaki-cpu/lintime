@@ -11,8 +11,11 @@ def main():
     elif what in ("browser", "calc"):
         from lintime.common import call
         def f():
-            r = call("open", key="lin-" + what)
-            if r.get("pids"): from lintime import ui; ui.gtk(); ui.raise_window(r["pids"])
+            from lintime import ui
+            try: r = call("open", key="lin-" + what)
+            except (OSError, ValueError): r = None
+            if not r or r.get("error"): return ui.no_answer(r)
+            if r.get("pids"): ui.gtk(); ui.raise_window(r["pids"])
             return 0
     elif what == "session": from lintime.session import main as f
     elif what in ("setup", "uninstall", "form"): import lintime.setup as m; f = getattr(m, what)
@@ -22,12 +25,14 @@ def main():
         from lintime.common import call, dur, set_lang, t
         def f():
             try: s = call("status")
-            except OSError: print(t("off")); return 1
+            except (OSError, ValueError): print(t("off")); return 1
+            if s.get("error") == "denied": set_lang(s["lang"]); print(t("other_d", s["user"])); return 0
             if "used" not in s: print(s.get("error")); return 1
             set_lang(s["lang"]); print(t("used", dur(s["used"] / 60), dur(s["limit"] / 60))); print(t("left_today") + ": " + dur(s["left"] / 60)); return 0
     elif what == "selftest":
         def f():
-            from lintime import apps, browser, calc, cloud, common, daemon, family, session, setup, system, ui, update
+            from lintime import apps, browser, calc, cloud, common, daemon, family, session, setup, sky, system, ui, update
+            assert all(sky.colors(h / 4) for h in range(97))
             assert daemon.limit_for(daemon.clean_rules(None), "2026-12-25", {"2026-12-25": 15}) == 135
             import datetime; pd = daemon.clean_rules({"perDay": True, "days": {"d5": {"min": 95, "from": "15:00", "to": "19:30"}, "d6": {"min": "x"}}})
             assert daemon.limit_for(pd, "2026-12-25", {}) == 95 and daemon.limit_for(pd, "2026-12-26", {}) == 180 and daemon.limit_for(pd, "2026-12-25", {"2026-12-25": -200}) == 0
@@ -42,5 +47,10 @@ def main():
             print(common.version()); return 0
     elif what in ("version", "--version"): from lintime.common import version; print("LinTime", version()); return 0
     else: print(__doc__); return 2
-    return f()
+    if what not in ("open", "browser", "calc", "lin", "calcwin"): return f()
+    try: return f()
+    except Exception:  # say so in a window; started from an icon, nobody sees the terminal
+        import traceback; traceback.print_exc(); last = traceback.format_exc().strip().split("\n")[-1][:300]
+        from lintime import ui; from lintime.common import t
+        ui.tell(t("crash"), last, False); return 1
 sys.exit(main())

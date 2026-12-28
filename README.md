@@ -12,7 +12,7 @@ On the child's computer, from an admin account:
 curl -fsSL https://lintime.web.app/install.sh | sudo bash
 ```
 
-Pick the child's user, enter your email and a screen time code. The link in the email works once and lasts 24 hours. The child's user must not be an admin (no `sudo`), or they could simply remove the program.
+Pick the child's user, enter your email and a screen time code. The link in the email shows a 6-digit code; type it into the setup window. It lasts 24 hours. The child's user must not be an admin (no `sudo`), or they could simply remove the program.
 
 Needs systemd, Python 3.9+ and GTK 3. The installer knows apt, dnf, pacman and zypper. Tested on Ubuntu 24.04 with GNOME on Wayland and with Openbox on X11. KDE, Sway and Hyprland have code paths but have not been tried on a real computer yet. On GNOME, sign the child out and in once after installing.
 
@@ -22,7 +22,9 @@ Remove with `sudo lintime uninstall`, or from the dashboard.
 
 - Daily limit and allowed hours, the same for all days or different for each one, down to the minute; limits and blocks per app and per website, terminal block.
 - Optional filter for adult and dangerous websites, through [Cloudflare for Families](https://one.one.one.one/family/).
-- **Lin Desktop** replaces the screen when time is up or school mode is on. It holds only the things a parent marked *always allowed*.
+- **Lin Desktop** replaces the screen when time is up, when a parent turns the time off, or when school mode is on. It holds only the things a parent marked *always allowed*. The child can still log in; the account is never closed.
+- Its sky follows the time of day, and the child earns a star for each day they stop before the time runs out.
+- “Secured by LinTime” on the login screen (GNOME 45 or newer).
 - **Lin Browser** opens only the websites on the parent's list. **Lin Calculator** is included.
 - School mode by weekday, all day or between two times. Optional.
 - The child can ask for any amount of time, for the computer or for one app, for a website or a new program. The parent answers from the dashboard and can allow less or more than asked.

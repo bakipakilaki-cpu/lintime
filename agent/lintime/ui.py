@@ -1,6 +1,7 @@
 """Windows on the child's computer, drawn with GTK 3."""
-import os, re, subprocess, time
-from .common import call, dur, set_lang, t
+import os, re, subprocess, sys, time
+from . import sky
+from .common import SITE, call, dur, set_lang, t
 CSS = b"""
 .lt{background:#edf1ef;color:#12211a;font-family:Onest,'Noto Sans',sans-serif;font-size:16px}
 .lt label{color:#12211a}.lt .mut{color:#4a5a52}.lt .huge{font-size:46px;font-weight:700}.lt .h1{font-size:28px;font-weight:700}.lt .h2{font-size:20px;font-weight:700}.lt .err{color:#a3261e;font-weight:600}
@@ -8,11 +9,10 @@ CSS = b"""
 .lt button{background:#fff;color:#12211a;border:1px solid #8a9a91;border-radius:6px;padding:9px 18px;font-weight:600;box-shadow:none;text-shadow:none}.lt button label{color:inherit}.lt button:hover{background:#f1f5f3}
 .lt button.pri{background:#0b5d3b;color:#fff;border-color:#0b5d3b}.lt button.pri label{color:#fff}
 .lt entry,.lt combobox button{background:#fff;color:#12211a;border:1px solid #7d8d84;border-radius:6px;min-height:40px;padding:2px 12px;box-shadow:none}
+.lt .titlebar button{border:0;background:transparent;padding:4px 8px}
+.lt entry.pin{font-size:30px;font-weight:700;letter-spacing:8px;min-height:56px}
 .lt progressbar trough{min-height:18px;background:#e1e8e4;border:0;border-radius:3px}.lt progressbar progress{min-height:18px;background:#0b5d3b;border:0;border-radius:3px}
 .lt .side{background:#0b5d3b;padding:34px 30px}.lt .side label{color:#fff}
-.lk{background:#073f28;color:#fff;font-family:Onest,'Noto Sans',sans-serif;font-size:18px}.lk label{color:#fff}.lk .big{font-size:52px;font-weight:700}.lk .h2{font-size:20px;font-weight:700}.lk .sub{font-size:20px;color:#ddede4}
-.lk button{background:transparent;color:#fff;border:1px solid #a9c7b7;border-radius:6px;padding:11px 20px;font-weight:600;box-shadow:none;text-shadow:none}.lk button label{color:inherit}.lk button.lime{background:#b4f05a;border-color:#b4f05a;color:#12211a}.lk button.lime label{color:#12211a}
-.lk entry{background:#fff;color:#12211a;border-radius:6px;min-height:46px;padding:0 14px}.lk .warn{color:#c9f584;font-weight:600}
 .dk{background:#073f28;color:#fff;font-family:Onest,'Noto Sans',sans-serif;font-size:18px}.dk label{color:#fff}.dk .big{font-size:52px;font-weight:700;letter-spacing:-1px}.dk .sub{font-size:20px;color:#ddede4}.dk .h2{font-size:19px;font-weight:700}.dk .warn{color:#c9f584;font-weight:600}
 .dk button{background:rgba(7,63,40,.85);color:#fff;border:1px solid #a9c7b7;border-radius:6px;padding:9px 18px;font-weight:600;box-shadow:none;text-shadow:none}.dk button label{color:inherit}.dk button:hover{background:#0e5638}
 .dk button.app{background:#0a4a2f;border:1px solid #2f7a58;border-radius:14px;padding:18px 10px 14px}.dk button.app:hover{background:#0e5638}
@@ -21,12 +21,13 @@ CSS = b"""
 .pill button{background:#052e1d;color:#fff;border:1px solid #a9c7b7;border-radius:8px;padding:8px 16px;font:600 15px Onest,'Noto Sans';box-shadow:none;text-shadow:none}.pill button label{color:#fff}
 .lt .tools{background:#fff;border-bottom:1px solid #d3dcd7;padding:9px 12px}.lt .tools button{border:0;padding:11px;background:transparent}.lt .tools button:hover{background:#e1e8e4}.lt .tools entry{min-height:42px;border-radius:0 8px 8px 0;border-left:0}.lt .tools entry.solo{border-radius:8px;border-left:1px solid #7d8d84}
 .lt .on,.lt .no{font-size:15px;font-weight:600;padding:0 12px;border:1px solid #7d8d84;border-right:0;border-radius:8px 0 0 8px}.lt .on{background:#c9f584}.lt .no{background:#f7ddd9;color:#7c1b15}
-.lt button.site{border-color:#d3dcd7;border-radius:10px;padding:14px 16px}.lt button.site:hover{border-color:#0b5d3b;background:#fff}.lt .name{font-size:18px;font-weight:600}.lt .t0,.lt .t1,.lt .t2,.lt .t3,.lt .t4,.lt .t5{color:#fff;font-size:20px;font-weight:700;border-radius:10px;min-width:50px;min-height:50px}.lt .t0{background:#33423a}.lt .t1{background:#9a5b00}.lt .t2{background:#0b6b4f}.lt .t3{background:#1f3a5f}.lt .t4{background:#8a2c7a}.lt .t5{background:#3e4a9a}.lt .title{font-size:44px;font-weight:700;letter-spacing:-1px}.lt .mark{background:#c9f584;padding:0 8px}
+.lt button.site{border-color:#d3dcd7;border-radius:10px;padding:14px 16px}.lt button.site:hover{border-color:#0b5d3b;background:#fff}.lt .name{font-size:18px;font-weight:600}.lt .t0,.lt .t1,.lt .t2,.lt .t3,.lt .t4,.lt .t5{color:#fff;font-size:20px;font-weight:700;border-radius:10px;min-width:50px;min-height:50px}.lt .t0{background:#33423a}.lt .t1{background:#9a5b00}.lt .t2{background:#0b6b4f}.lt .t3{background:#1f3a5f}.lt .t4{background:#8a2c7a}.lt .t5{background:#3e4a9a}.lt .heading{font-size:44px;font-weight:700;letter-spacing:-1px}.lt .mark{background:#c9f584;padding:0 8px}
 .lt .screen{background:#073f28;border-radius:10px;padding:16px 20px}.lt .screen .line{color:#c4dccf;font-size:19px}.lt .screen .now{color:#fff;font-size:48px;font-weight:600}
 .lt button.key{font-size:25px;font-weight:500;border-color:#c5d0ca;border-radius:8px;padding:4px}.lt button.op{background:#0b5d3b;color:#fff;border-color:#0b5d3b}.lt button.op:hover{background:#127048}.lt button.fn{background:#e1e8e4}.lt button.eq{background:#b4f05a;border-color:#7fae36;font-weight:700}
 .lt .book{background:#fff;border-right:1px solid #d3dcd7;padding-top:14px}.lt .row{border:0;border-bottom:1px solid #dce6f2;border-radius:0;min-height:46px;padding:0 24px;font-size:18px;font-weight:400}.lt .row .b{font-weight:700}.lt button.flat{border:0;padding:4px;color:#0b5d3b}
+.lt .night{background:#073f28;border-radius:10px;padding:18px 20px}.lt .night label{color:#fff}
 .tag{background:#c9f584;border-radius:0}.tag label{color:#12211a;font-weight:700;font-size:15px;padding:7px 14px}
-.lk spinbutton,.dk spinbutton,.lt spinbutton{background:#fff;color:#12211a;border:1px solid #7d8d84;border-radius:6px;min-height:42px;box-shadow:none}.lk spinbutton entry,.dk spinbutton entry,.lt spinbutton entry{background:transparent;border:0;min-height:40px;padding:0 10px}.lk spinbutton button,.dk spinbutton button,.lt spinbutton button{background:transparent;color:#12211a;border:0;border-left:1px solid #d3dcd7;border-radius:0;padding:0 11px}
+.dk spinbutton,.lt spinbutton{background:#fff;color:#12211a;border:1px solid #7d8d84;border-radius:6px;min-height:42px;box-shadow:none}.dk spinbutton entry,.lt spinbutton entry{background:transparent;border:0;min-height:40px;padding:0 10px}.dk spinbutton button,.lt spinbutton button{background:transparent;color:#12211a;border:0;border-left:1px solid #d3dcd7;border-radius:0;padding:0 11px}
 """
 Gtk = Gdk = GLib = None
 def gtk():
@@ -79,24 +80,15 @@ class Lock:
     """Covers every monitor while the computer is locked."""
     def __init__(self): self.wins = []; self.why = None; self.clock = self.bar = self.entry = None
     def show(self, s):
-        self.tick(s)
-        if self.why == (s["lock"], s["lang"], s["allowed"], s["lin"], s["limited"]) and self.wins: return
-        self.hide(); self.why = (s["lock"], s["lang"], s["allowed"], s["lin"], s["limited"]); d = Gdk.Display.get_default()
+        self.tick(s); d = Gdk.Display.get_default(); g = [d.get_monitor(i).get_geometry() for i in range(d.get_n_monitors())]
+        why = (s["lock"], s["lang"], s["allowed"], s["lin"], [(r.x, r.y, r.width, r.height) for r in g])  # a monitor that was plugged in must be covered too
+        if self.why == why and self.wins: return
+        self.hide(); self.why = why
         for i in range(d.get_n_monitors()):
-            w = Gtk.Window(title="LinTime"); styled(w, "dk" if s["limited"] else "lk"); w.set_decorated(False); w.set_keep_above(True); w.set_skip_taskbar_hint(True); w.stick(); w.connect("delete-event", lambda *_: True)
-            g = d.get_monitor(i).get_geometry(); w.move(g.x, g.y); w.set_default_size(g.width, g.height)
-            if i == 0: w.add(self.desktop(s) if s["limited"] else self.body(s, g.width)); self.tick(s)
+            w = Gtk.Window(title="LinTime"); styled(w, "dk"); w.set_decorated(False); w.set_keep_above(True); w.set_skip_taskbar_hint(True); w.stick(); w.connect("delete-event", lambda *_: True)
+            w.move(g[i].x, g[i].y); w.set_default_size(g[i].width, g[i].height); w.add(sky.area(sys.modules[__name__]) if i else self.desktop(s)); self.tick(s)
             w.show_all(); w.fullscreen_on_monitor(Gdk.Screen.get_default(), i); self.wins.append(w)
         GLib.timeout_add(400, self.hold)
-    def body(self, s, width):
-        big, sub = self.words(s)
-        left = box(True, 22, logo(130), label(big, "big"), label(sub, "sub")); left.set_size_request(min(480, width - 80), -1)
-        for c in left.get_children()[1:]: c.set_max_width_chars(26 if c is left.get_children()[1] else 44)
-        right = box(True, 14); right.set_size_request(min(400, width - 80), -1); right.set_valign(Gtk.Align.CENTER); left.set_valign(Gtk.Align.CENTER)
-        if s["allowAsk"]: self.more(s, right); right.pack_start(Gtk.Separator(), False, False, 0)
-        self.code(right, "")
-        f = box(False, 70, left, right) if width >= 1000 else box(True, 36, left, right)
-        f.set_halign(Gtk.Align.CENTER); f.set_valign(Gtk.Align.CENTER); return f
     def hold(self):
         if not self.wins: return False
         w = self.wins[0]; w.present()
@@ -128,18 +120,14 @@ class Lock:
         e.connect("activate", lambda *_: send()); lb = label(t("parent_here"), "h2"); lb.set_mnemonic_widget(e); self.entry = e
         for w in (lb, e, button(t("unlock"), send, "lime"), msg): right.pack_start(w, False, False, 0)
     def desktop(self, s):
-        """Lin Desktop: what a child gets when time is up or school mode runs. Only always allowed things are here."""
+        """Lin Desktop: what a child gets whenever the computer is locked, for any reason. Only always allowed things are here."""
         big, sub = self.words(s); f = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=6, min_children_per_line=2, column_spacing=14, row_spacing=14, homogeneous=True, halign=Gtk.Align.START); self.names = {}
         for k, name, ic in ([["lin-browser", "Lin Browser", "lin-browser"]] if s["lin"] else []) + s["allowed"]:
             self.names[k] = (name, ic); lb = label(name, x=.5); lb.set_max_width_chars(13); lb.set_justify(Gtk.Justification.CENTER); b = Gtk.Button(); v = box(True, 14, picture(ic, 72), lb); b.add(v); b.set_size_request(154, 158); styled(b, "app"); b.connect("clicked", lambda _, k=k: self.open(k)); f.add(b)
-        page = box(True, 30, box(True, 8, label(big, "big"), label(sub, "sub")), box(True, 14, label(t("works"), "h2"), f)); page.set_margin_start(64); page.set_margin_end(64); page.set_margin_top(56); page.set_margin_bottom(20)
-        if s["allowAsk"] and s["lock"] in ("time", "hours"): m = box(True, 12); self.more(s, m); page.pack_start(m, False, False, 0)
+        page = box(True, 30, box(True, 8, label(big, "big"), label(sub, "sub")), box(True, 14, *([label(t("works"), "h2"), f] if self.names else [label(t("works_no"), "h2")]))); page.set_margin_start(64); page.set_margin_end(64); page.set_margin_top(56); page.set_margin_bottom(20)
+        if s["allowAsk"] and s["lock"] != "school": m = box(True, 12); self.more(s, m); page.pack_start(m, False, False, 0)
         sheet = styled(box(True, 12), "code"); self.code(sheet, ""); sheet.set_size_request(420, -1); sheet.set_halign(Gtk.Align.START); rv = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.CROSSFADE); rv.add(sheet); page.pack_start(rv, False, False, 0)
-        sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER); sc.add(page); art = Gtk.DrawingArea()
-        def draw(w, c):
-            W, H = w.get_allocated_width(), w.get_allocated_height(); k = H * 1.02 / 40; c.translate(W - 31 * k, H / 2 - 20 * k); c.scale(k, k); c.set_line_cap(1); c.set_line_join(1); c.set_line_width(2.2); c.set_source_rgb(.055, .353, .224); c.arc(20, 20, 17, 0, 6.2832); c.stroke()
-            c.set_source_rgb(.082, .42, .27); c.set_line_width(2.8); c.move_to(11.3, 12.7); c.line_to(20, 20); c.line_to(11.3, 27.3); c.stroke(); c.move_to(23.4, 27.3); c.line_to(29.5, 27.3); c.stroke()
-        art.connect("draw", draw); ov = Gtk.Overlay(); ov.add(art); ov.add_overlay(sc)
+        sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER); sc.add(page); ov = Gtk.Overlay(); ov.add(sky.area(sys.modules[__name__], s.get("stars"))); ov.add_overlay(sc)
         self.bar = box(False, 10); self.clock = label("", "clock", wrap=False); foot = styled(box(False, 14, logo(38)), "bar"); foot.pack_start(self.bar, True, True, 0)
         def parent(): rv.set_reveal_child(not rv.get_reveal_child()); rv.get_reveal_child() and self.entry.grab_focus()
         foot.pack_end(self.clock, False, False, 6); foot.pack_end(button(t("parent_btn"), parent), False, False, 0)
@@ -209,26 +197,43 @@ class Tag:
 def bars(week):
     a = Gtk.DrawingArea(); a.set_size_request(320, 170); top = max([3600] + [v for _, v in week]); names = t("days").split()
     def draw(w, c):
-        W, H = w.get_allocated_width(), w.get_allocated_height(); step = W / 7; c.select_font_face("Noto Sans"); 
+        W, H = w.get_allocated_width(), w.get_allocated_height(); step = W / 7
         for i, (d, v) in enumerate(week):
             h = max(2, v / top * (H - 48)); x = i * step + step * .15; bw = min(44, step * .7); x += (step * .7 - bw) / 2
             c.set_source_rgb(*((.043, .365, .231) if i == 6 else (.616, .722, .667))); c.rectangle(x, H - 24 - h, bw, h); c.fill(); c.set_source_rgb(.07, .13, .1)
-            for txt, y, size in ((names[d], H - 7, 13), (f"{v // 3600}:{v // 60 % 60:02d}", H - 30 - h, 12)): c.set_font_size(size); e = c.text_extents(txt); c.move_to(x + bw / 2 - e[2] / 2, y); c.show_text(txt)
+            for txt, y, size in ((names[d], H - 7, 13), (f"{v // 3600}:{v // 60 % 60:02d}", H - 30 - h, 12)): sky.write(c, txt, x + bw / 2, y - size, size)
     a.connect("draw", draw); return a
+
+def tell(title, text, panel=True):
+    """A small window that says what is going on, so that opening LinTime never just ends in nothing."""
+    gtk(); w = Gtk.Window(title="LinTime"); styled(w, "lt"); w.set_default_size(520, 260); w.set_position(Gtk.WindowPosition.CENTER); w.connect("destroy", Gtk.main_quit); a, b = label(title, "h1"), label(text)
+    for x in (a, b): x.set_max_width_chars(44)
+    def web():
+        try: subprocess.Popen(["xdg-open", SITE + "/panel"], start_new_session=True)
+        except OSError: b.set_text(SITE + "/panel"); return
+        w.destroy()
+    row = box(False, 10, *([button(t("open_panel"), web, "pri")] if panel else []), button(t("s_close"), w.destroy)); v = box(True, 18, a, b, row); v.set_border_width(30); w.add(v); w.show_all(); Gtk.main(); return 0
+def no_answer(s):
+    """Why there is nothing to show: another account, or the service is not running."""
+    if s and s.get("error") == "denied": set_lang(s.get("lang")); return tell(t("other"), t("other_d", s.get("user", "")))
+    if s and s.get("error") == "locked": return tell(t("locked_app"), t("locked_app_d"), False)
+    set_up = os.path.isdir("/etc/lintime"); return tell(t("off" if set_up else "setup"), t("off_d" if set_up else "not_set"), set_up)
 
 def open_time():
     """The child's own page: what is left, what was used, and asking for more."""
     try: s = call("status")
-    except OSError: s = None
+    except (OSError, ValueError): s = None
+    if not s or "used" not in s: return no_answer(s)
     gtk()
-    if not s or "used" not in s:
-        d = Gtk.MessageDialog(message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.CLOSE, text=t("off")); d.run(); return 1
     set_lang(s["lang"]); w = Gtk.Window(title=t("my_time")); w.set_default_size(860, 640); w.connect("destroy", Gtk.main_quit); styled(w, "lt")
     big = label("", "huge"); used = label("", "mut"); bar = Gtk.ProgressBar(); out = label("", "err"); apps = box(True, 8)
     top = styled(box(True, 10, label(t("left_today"), "mut"), big, bar, used), "sheet")
     left = styled(box(True, 12, label(t("today"), "h2"), apps), "sheet"); mid = styled(box(True, 12, label(t("week"), "h2"), bars(s["week"])), "sheet"); left.set_hexpand(True); mid.set_hexpand(True)
     page = box(True, 18, label(t("my_time"), "h1"), top, box(False, 18, left, mid)); page.set_border_width(24)
     for c in page.get_children()[2].get_children(): page.get_children()[2].child_set_property(c, "expand", True); page.get_children()[2].child_set_property(c, "fill", True)
+    if s.get("stars"):
+        a = Gtk.DrawingArea(); a.set_size_request(300, 150); a.connect("draw", lambda w, c: sky.week(c, 34, 14, w.get_allocated_width() - 68, 100, s["stars"], t("days").split(), 13)); won = sum(x[1] == "yes" for x in s["stars"])
+        page.pack_start(styled(box(True, 10, label(t("stars", won), "h2"), label(t("stars_d")), a), "night"), False, False, 0)
     if s["allowAsk"]:
         sheet = box(True, 12, label(t("ask_more"), "h2")); caps = s["caps"]; pick = Gtk.ComboBoxText(); pick.append_text(t("whole"))
         for c in caps: pick.append_text(t("cap_left", c[2], dur(c[3] / 60)))
@@ -250,6 +255,6 @@ def open_time():
         apps.show_all()
     def again():
         try: fill(call("status"))
-        except (OSError, KeyError): pass
+        except (OSError, ValueError, KeyError): pass
         return True
-    fill(s); GLib.timeout_add_seconds(10, again); w.show_all(); GLib.timeout_add(150, lambda: (w.set_focus(None), sc.get_vadjustment().set_value(0)) and False); Gtk.main()  # start at the top, not at the first field; return 0
+    fill(s); GLib.timeout_add_seconds(10, again); w.show_all(); GLib.timeout_add(150, lambda: (w.set_focus(None), sc.get_vadjustment().set_value(0)) and False); Gtk.main(); return 0  # start at the top, not at the first field
