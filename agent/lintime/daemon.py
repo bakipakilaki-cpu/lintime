@@ -1,6 +1,6 @@
 """The LinTime service. Runs as root, counts time, applies the parent's rules and talks to Firebase."""
 import datetime as dt, hashlib, hmac, json, os, pwd, re, secrets, signal, socket, struct, subprocess, sys, threading, time
-from . import apps as A, family, system as S, update
+from . import alert, apps as A, family, system as S, update
 from .cloud import CloudError, Device, TS
 from .common import CONFIG, DEFAULT_RULES, ROOT, RUN, SOCK, STATE, dec, dur, enc, load, save, set_lang, t, version
 
@@ -49,7 +49,7 @@ class Daemon:
         self.cfg, self.user = cfg, cfg["user"]; pw = pwd.getpwnam(self.user); self.uid, self.home = pw.pw_uid, pw.pw_dir
         self.dev = Device(cfg); self.lock = threading.RLock(); self.stop = threading.Event()
         s = load(STATE, {}) or {}
-        self.control = s.get("control") or cfg.get("control") or {}; self.days = s.get("days", {}); self.known = s.get("known"); self.approved = set(s.get("approved", [])); self.reqs = s.get("requests", {}); self.handled = set(s.get("handled", []))
+        self.control = s.get("control") or cfg.get("control") or {}; self.days = s.get("days", {}); self.known = s.get("known"); self.approved = set(s.get("approved", [])); self.reqs = s.get("requests", {}); self.handled = set(s.get("handled", [])); self.told = set(s.get("told", self.reqs))  # requests the phones already know about
         self.until = s.get("until", 0); self.catalog = {}; self.sent = {}; self.report = {}; self.report_at = 0; self.notes = []; self.helper = None; self.fails = 0; self.wait_until = 0
         self.locked_since = None; self.warned = set(); self.grace = {}; self.frame = None; self.frame_at = 0; self.dirty = threading.Event(); self.site_icons = set(s.get("site_icons", [])); self.locked = None; self.stray = 0; self.sess = []; self.removed = False; self.last_save = 0; self.own = {}; self.home_on = False; self.lin_host = ""; self.lin_raise = False; self.opened = -99; self.stopped = {}; self.first = True; self.filter = "off"; self.sids = None; self.since = 0
         set_lang(self.control.get("lang") or cfg.get("lang"))
@@ -141,7 +141,7 @@ class Daemon:
     def persist(self):
         with self.lock:
             for k in sorted(self.days)[:-14]: del self.days[k]
-            save(STATE, {"control": self.control, "days": self.days, "known": self.known, "approved": sorted(self.approved), "requests": dict(sorted(self.reqs.items(), key=lambda x: x[1]["at"])[-60:]), "handled": sorted(self.handled)[-200:], "until": self.until, "site_icons": sorted(self.site_icons)[-500:]})
+            save(STATE, {"control": self.control, "days": self.days, "known": self.known, "approved": sorted(self.approved), "requests": dict(sorted(self.reqs.items(), key=lambda x: x[1]["at"])[-60:]), "handled": sorted(self.handled)[-200:], "told": sorted(self.told & set(self.reqs)), "until": self.until, "site_icons": sorted(self.site_icons)[-500:]})
         self.last_save = time.monotonic()
     # ---- apps
     def rescan(self):
@@ -405,6 +405,9 @@ class Daemon:
         for k in icons: todo[f"catalog/{k}/icon"] = A.icon(self.catalog[k]["icon"], self.home)
         self.dev.patch("state", {**todo, "info/seen": TS})
         self.sent.update(todo); self.sent.update({("i", k): 1 for k in icons})
+        with self.lock:
+            new = [r for r in self.pending() if "requests/" + r in todo and r not in self.told and self.reqs[r]["type"] in ("time", "more")]
+            if new: self.told.update(new); self.persist(); threading.Thread(target=alert.ring, args=(self.control,), daemon=True).start()
         if icons: self.dirty.set()
         for k in list(d["sites"]):
             if d["sites"][k] >= 60 and k not in self.site_icons:

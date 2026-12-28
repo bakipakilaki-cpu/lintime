@@ -100,6 +100,25 @@
             "$uid": {
               ".validate": "$uid === auth.uid || newData.child('hash').val() === data.child('hash').val()"
             }
+          },
+          "push": {
+            "$uid": {
+              "$phone": {
+                ".validate": "newData.hasChildren(['url', 'pub', 'key']) && ($uid === auth.uid || newData.child('url').val() === data.child('url').val())",
+                "url": {
+                  ".validate": "newData.isString() && newData.val().length <= 1000 && newData.val().matches(/^https:\\/\\/([a-z0-9-]+\\.)*(googleapis\\.com|google\\.com|push\\.services\\.mozilla\\.com|push\\.apple\\.com|notify\\.windows\\.com)\\//)"
+                },
+                "pub": {
+                  ".validate": "newData.isString() && newData.val().length <= 100"
+                },
+                "key": {
+                  ".validate": "newData.isString() && newData.val().length <= 300"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            }
           }
         },
         "state": {

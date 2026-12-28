@@ -5,12 +5,14 @@ import { auth, db, dec, del, enc, now, patch, put, read, syncCode, token, watch 
 import { dur, lang, LANGS, locale, setLang, t } from './i18n.js';
 import { CMD, Copy, Field, Icon, Logo, useJob } from './ui.jsx';
 import { Confirm, Login } from './auth.jsx';
+import { isOn, needsHome, supported, sync, turnOff, turnOn } from './push.js';
 const useWatch = (path, on = true) => { const [v, set] = useState(); useEffect(() => { set(undefined); if (!on || !path) return; return watch(path, set, () => set(null)); }, [path, on]); return v; };
 const DEF = { weekday: 120, weekend: 180, from: '08:00', to: '21:00', askInstall: true, blockTerminal: false, allowAsk: true, adult: false };
 const weekend = (d) => [0, 6].includes(new Date(d + 'T12:00').getDay());
 const dayMin = (r, d) => { const x = r.perDay && r.days?.['d' + (new Date(d + 'T12:00').getDay() || 7)]; return x ? x.min : weekend(d) ? r.weekend : r.weekday; };
 const HM = ({ v, on, label, min = 1 }) => { const [h, setH] = useState(String(Math.floor(v / 60))), [m, setM] = useState(String(v % 60)); const go = (a, b) => { setH(a); setM(b); on(Math.min(1440, Math.max(min, Math.floor(+a || 0) * 60 + Math.floor(+b || 0)))); };
   return <span class="hm" role="group" aria-label={label}><label><input type="number" inputmode="numeric" min="0" max="24" value={h} onInput={(e) => go(e.target.value, m)} /> {t('h')}</label><label><input type="number" inputmode="numeric" min="0" max="59" value={m} onInput={(e) => go(h, e.target.value)} /> {t('m')}</label></span>; };
+const asked = () => new URLSearchParams(location.search).get('tab') === 'requests';
 const local = () => new Date().toLocaleDateString('sv');
 export default function Panel({ redraw }) {
   const [user, setUser] = useState(undefined), [, again] = useState(0);
@@ -24,7 +26,7 @@ function Main({ user, redraw }) {
   useEffect(() => { setTheirs({}); const offs = fkey.split(',').filter(Boolean).map((f) => watch(`users/${f}/devices`, (v) => setTheirs((o) => ({ ...o, [f]: v || {} })), () => { setTheirs((o) => ({ ...o, [f]: {} })); del(`users/${user.uid}/families/${f}`); })); return () => offs.forEach((x) => x()); }, [fkey]);
   const ready = own !== undefined && fams !== undefined && fkey.split(',').filter(Boolean).every((f) => theirs[f]), mine = ready ? Object.assign({}, own, ...Object.values(theirs)) : undefined, ids = Object.keys(mine || {});
   const [pick, setPick] = useState(localStorage.getItem('device')), id = ids.includes(pick) ? pick : ids[0];
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState(asked() ? 'requests' : 'overview');
   const base = id && `devices/${id}`, info = useWatch(base && base + '/state/info'), control = useWatch(base && base + '/control'), today = useWatch(base && base + '/state/today') || local();
   const catalog = useWatch(base && base + '/state/catalog') || {}, icons = useWatch(base && base + '/state/icons') || {}, reqs = useWatch(base && base + '/state/requests') || {};
   const [days, setDays] = useState({}), [names, setNames] = useState({}), [off, setOff] = useState(0), [tick, setTick] = useState(Date.now());
@@ -32,12 +34,18 @@ function Main({ user, redraw }) {
   useEffect(() => { setDays({}); if (base) return onValue(query(ref(db, base + '/state/days'), orderByKey(), limitToLast(14)), (s) => setDays(s.val() || {}), console.error); }, [base]);
   useEffect(() => { ids.forEach((d) => read(`devices/${d}/state/info`).then((n) => setNames((o) => ({ ...o, [d]: n?.user ? `${n.name} (${n.user})` : n?.name })), () => {})); }, [ids.join()]);
   useEffect(() => { if (info?.removed && id && own?.[id]) { del(base).then(() => del(`users/${user.uid}/devices/${id}`)); } }, [info?.removed]);
+  useEffect(() => { if (ids.length) sync(user.uid, ids).catch(console.error); }, [ids.join(), lang()]);
+  // opened from a notification: show the requests of the computer whose child is waiting
+  const [call, setCall] = useState(asked() ? 1 : 0);
+  useEffect(() => { const f = (e) => { if (e.data === 'requests') { setTab('requests'); scrollTo(0, 0); setCall((n) => n + 1); } }, w = navigator.serviceWorker; w?.addEventListener('message', f); return () => w?.removeEventListener('message', f); }, []);
+  useEffect(() => { if (!call || !ids.length) return; history.replaceState(null, '', '/panel'); if (ids.length < 2) return; Promise.all(ids.map(async (d) => { const [r, a] = await Promise.all([read(`devices/${d}/state/requests`), read(`devices/${d}/control/answers`)]); return [Math.max(0, ...Object.entries(r || {}).filter(([k, x]) => !a?.[k] && ['time', 'more'].includes(x.type)).map(([, x]) => x.at)), d]; })).then((l) => { const [at, d] = l.sort((x, y) => y[0] - x[0])[0]; if (at) setPick(d); }, console.error); }, [call, ids.join()]);
+  const leave = async () => { await Promise.race([turnOff(ids).catch(console.error), new Promise((r) => setTimeout(r, 3000))]); await signOut(auth); };
   const online = !!info?.seen && Math.max(tick, Date.now()) + off - info.seen < 100000;
   const pending = Object.entries(reqs).filter(([k]) => !control?.answers?.[k]);
   const ctx = { user, id, ids, fams: Object.keys(fams || {}), base, info, online, control: control || {}, rules: { ...DEF, ...control?.rules }, today, catalog, icons, reqs, pending, days, off, setTab, redraw };
   const Tab = { overview: Overview, rules: Rules, requests: Requests, screen: Screen, settings: Settings }[tab];
   return <>
-    <header class="top"><div class="wrap"><div class="row"><Logo size={36} /><div class="row" style="gap:8px 18px">{id && <><label style="display:flex;align-items:center;gap:10px">{t('computer')} <select value={id} onChange={(e) => { localStorage.setItem('device', e.target.value); setPick(e.target.value); }}>{ids.map((d) => <option key={d} value={d}>{names[d] || '…'}</option>)}</select></label><span class="mut">{t(online ? 'online' : 'offline')}</span></>}<button class="btn" onClick={() => signOut(auth)}>{t('logout')}</button></div></div>
+    <header class="top"><div class="wrap"><div class="row"><Logo size={36} /><div class="row" style="gap:8px 18px">{id && <><label style="display:flex;align-items:center;gap:10px">{t('computer')} <select value={id} onChange={(e) => { localStorage.setItem('device', e.target.value); setPick(e.target.value); }}>{ids.map((d) => <option key={d} value={d}>{names[d] || '…'}</option>)}</select></label><span class="mut">{t(online ? 'online' : 'offline')}</span></>}<button class="btn" onClick={leave}>{t('logout')}</button></div></div>
       {id && <nav class="tabs">{['overview', 'rules', 'requests', 'screen', 'settings'].map((k) => <button key={k} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}><span>{t(k)}</span>{k === 'requests' && pending.length > 0 && <b>{pending.length}</b>}</button>)}</nav>}</div></header>
     <main class="wrap">{mine === undefined || (id && control === undefined) ? <p>{t('loading')}</p> : id ? <Tab {...ctx} key={id} /> : <section class="sheet col" style="padding:28px"><h1>{t('none')}</h1><p>{t('noneD')}</p><div class="cmd"><code>{CMD}</code></div><div><Copy cls="pri" /></div></section>}</main>
   </>;
@@ -121,12 +129,18 @@ function Screen({ base, online }) {
 // Every parent has their own email and code; the owner invites the others with a link.
 function Family({ user, fams }) {
   const fid = fams[0] || user.uid, mem = useWatch(`families/${fid}/members`), [link, setLink] = useState(''), [copied, setCopied] = useState(false), [s, run] = useJob(), mine = fid === user.uid;
-  const drop = (u, q) => run(async () => { if (!confirm(q)) return; const all = Object.keys((await read(`users/${fid}/devices`)) || {}); await patch('/', Object.fromEntries(all.map((d) => [`devices/${d}/control/codes/${u}`, null]))); await del(`families/${fid}/members/${u}`); if (!mine) await del(`users/${u}/families/${fid}`); });
+  const drop = (u, q) => run(async () => { if (!confirm(q)) return; const all = Object.keys((await read(`users/${fid}/devices`)) || {}); await patch('/', Object.fromEntries(all.map((d) => [`devices/${d}/control/codes/${u}`, null]).concat(all.map((d) => [`devices/${d}/control/push/${u}`, null])))); await del(`families/${fid}/members/${u}`); if (!mine) await del(`users/${u}/families/${fid}`); });
   const List = Object.entries(mem || {});
   return <section class="sheet"><h2>{t('family')}</h2><div class="col" style="padding:6px 20px 22px"><p>{t(mine ? 'familyD' : 'familyIn')}</p>
     <ul class="plain">{mine && <li class="row"><span style="overflow-wrap:anywhere">{user.email}</span><span class="mut">{t('you')}</span></li>}{List.map(([u, m]) => <li key={u} class="row"><span style="overflow-wrap:anywhere">{m.email}</span>{mine ? <button class="btn bad" onClick={drop(u, t('famRemoveQ', m.email))}>{t('famRemove')}</button> : u === user.uid ? <button class="btn bad" onClick={drop(u, t('famLeaveQ'))}>{t('famLeave')}</button> : null}</li>)}</ul>
     {mine && (link ? <><p>{t('famSend')}</p><div class="cmd"><code style="overflow-wrap:anywhere;white-space:normal">{link}</code></div><div><button class="btn pri" aria-live="polite" onClick={run(async () => { await navigator.clipboard.writeText(link); setCopied(true); })}>{t(copied ? 'copied' : 'copy')}</button></div></> : <div><button class="btn pri" disabled={s.busy} onClick={run(async () => { const k = token(); await put('joins/' + k, { family: user.uid, email: user.email, createdAt: now() }); setCopied(false); setLink(`${location.origin}/porodica?t=${k}`); })}>{t('famInvite')}</button></div>)}
     {s.err && <p class="err" role="alert">{s.err}</p>}</div></section>;
+}
+function Phone({ user, ids, info }) {
+  const [on, setOn] = useState(isOn(user.uid)), [s, run] = useJob(), old = info?.version && info.version.localeCompare('1.4.0', undefined, { numeric: true }) < 0;
+  return <section class="sheet"><h2>{t('nTitle')}</h2><div class="col" style="padding:6px 20px 22px"><p>{t('nD')}</p>
+    {needsHome() ? <p>{t('nIos')}</p> : !supported() ? <p>{t('nNo')}</p> : <>{on && <p role="status"><span class="hl">{t('nIs')}</span></p>}<div><button class={'btn ' + (on ? '' : 'pri')} disabled={s.busy} onClick={run(async () => { await (on ? turnOff(ids) : turnOn(user.uid, ids)); setOn(!on); })}>{t(on ? 'nOff' : 'nOn')}</button></div></>}
+    {on && old && <p class="mut">{t('nOld')}</p>}{s.err && <p class="err" role="alert">{s.err}</p>}</div></section>;
 }
 function Settings({ ids, fams, user, id, base, info, control, redraw }) {
   const [a, runA] = useJob(), [b, runB] = useJob(), [c, runC] = useJob(), [sent, setSent] = useState(false), [ok, setOk] = useState(false);
@@ -135,6 +149,7 @@ function Settings({ ids, fams, user, id, base, info, control, redraw }) {
   return <><h1>{t('settings')}</h1><div class="grid">
     <section class="sheet"><h2>{t('chMail')}</h2><form class="col" style="padding:6px 20px 22px" onSubmit={runA(async (e) => { const f = e.target; await check(f.code.value); const tok = token(); await put(`users/${user.uid}/emailChange`, { email: f.mail.value.trim(), token: tok, at: now() }); auth.languageCode = lang(); await sendEmailVerification(user, { url: `${location.origin}/ulaz?c=${tok}` }); f.reset(); setSent(true); })}><p>{t('chMailD')}</p><p class="mut">{t('now')} {user.email}</p><Field label={t('newMail')} name="mail" type="email" required autocomplete="off" /><Field label={t('code')} name="code" type="password" required autocomplete="current-password" />{a.err && <p class="err" role="alert">{a.err}</p>}<button class="btn pri" aria-live="polite" disabled={a.busy}>{t(sent ? 'confSent' : 'sendConf')}</button></form></section>
     <section class="sheet"><h2>{t('chCode')}</h2><form class="col" style="padding:6px 20px 22px" onSubmit={runB(async (e) => { const f = e.target; if (f.a.value.length < 6) throw { key: 'eShort' }; if (f.a.value !== f.b.value) throw { key: 'eMatch' }; await check(f.old.value); await updatePassword(user, f.a.value); await syncCode(user.uid, f.a.value); f.reset(); setOk(true); })}><input type="hidden" autocomplete="username" value={user.email} /><Field label={t('curCode')} name="old" type="password" required autocomplete="current-password" /><Field label={t('newCode')} name="a" type="password" required autocomplete="new-password" /><Field label={t('repeatCode')} name="b" type="password" required autocomplete="new-password" />{b.err && <p class="err" role="alert">{b.err}</p>}<button class="btn pri" aria-live="polite" disabled={b.busy}>{t(ok ? 'codeSaved' : 'doCode')}</button></form></section>
+    <Phone user={user} ids={ids} info={info} />
     <Family user={user} fams={fams} />
     <section class="sheet"><h2>{t('addPc')}</h2><div class="col" style="padding:6px 20px 22px"><p>{t('addPcD')}</p><div class="cmd"><code>{CMD}</code></div><div><Copy cls="pri" /></div></div></section>
     <section class="sheet"><h2>{t('language')}</h2><div style="padding:6px 20px 22px"><label class="f">{t('langBoth')}<select value={lang()} onChange={runC(async (e) => { const l = e.target.value; setLang(l); redraw(); await put(`users/${user.uid}/lang`, l); await each('lang', l); })}>{LANGS.map((l) => <option key={l} value={l}>{{ sr: 'Srpski', en: 'English', ru: 'Русский' }[l]}</option>)}</select></label></div></section>

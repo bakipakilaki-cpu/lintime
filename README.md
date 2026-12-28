@@ -28,6 +28,7 @@ Remove with `sudo lintime uninstall`, or from the dashboard.
 - **Lin Browser** opens only the websites on the parent's list. **Lin Calculator** is included.
 - School mode by weekday, all day or between two times. Optional.
 - The child can ask for any amount of time, for the computer or for one app, for a website or a new program. The parent answers from the dashboard and can allow less or more than asked.
+- Optional notification on the parent's phone when the child asks for more time. Turn it on in Settings, on each phone. An iPhone needs the site added to the home screen first.
 - History by day and week, with the average compared to the week before.
 - The parent can view the screen, never control it. The child always sees a label while that happens.
 - Several computers per family, and several parents or guardians, each with their own email and code.
@@ -44,7 +45,7 @@ Remove with `sudo lintime uninstall`, or from the dashboard.
 
 ## Privacy
 
-The dashboard stores app and website names with minutes, app icons, requests and the computer's name. A screen picture is sent only while a parent is watching and is deleted when they stop. Data is in Firebase Realtime Database, protected by `database.rules.json`. The code is kept on the child's computer only as a salted PBKDF2 hash.
+The dashboard stores app and website names with minutes, app icons, requests and the computer's name. Phone notifications go from the child's computer to the phone's own push service (Google, Mozilla, Apple or Microsoft) and carry no text, so that service does not learn what they are about. A screen picture is sent only while a parent is watching and is deleted when they stop. Data is in Firebase Realtime Database, protected by `database.rules.json`. The code is kept on the child's computer only as a salted PBKDF2 hash.
 
 ## Development
 

@@ -36,6 +36,12 @@ test('the 6-digit code: made with the emailed link, read only by its parent', as
   await assertSucceeds(db('mama', false).ref('confirm/mama').remove()); await seed(`invites/${K}/usedAt`, Date.now()); await assertFails(db().ref('confirm/mama').set(pin()));
   await seed('invites/' + K, { uid: 'mama', email: 'm@x.rs', createdAt: Date.now() - 86400001 }); await assertFails(db().ref('confirm/mama').set(pin()));
 });
+test('phone notifications: only my own phone, only real push services', async () => {
+  const P = 'devices/dev1/control/push/', v = (url) => ({ url, pub: 'p', key: 'k' }), ok = v('https://fcm.googleapis.com/fcm/send/x');
+  for (const u of ['https://fcm.googleapis.com/fcm/send/x', 'https://updates.push.services.mozilla.com/wpush/v2/x', 'https://web.push.apple.com/x', 'https://wns2-par02p.notify.windows.com/w/?token=x']) await assertSucceeds(db('mama').ref(P + 'mama/a').set(v(u)));
+  for (const u of ['http://fcm.googleapis.com/x', 'https://zli.rs/fcm.googleapis.com/', 'https://evilgoogleapis.com/x', 'http://127.0.0.1/']) await assertFails(db('mama').ref(P + 'mama/a').set(v(u)));
+  await assertFails(db('mama').ref(P + 'tata/a').set(ok)); await assertFails(db('dev1').ref(P + 'dev1/a').set(ok)); await assertFails(db('zli').ref(P + 'zli/a').set(ok)); await assertFails(db('mama').ref(P + 'mama/a').set({ ...ok, x: 1 })); await assertSucceeds(db('mama').ref(P + 'mama').remove());
+});
 test('the owner can delete the whole device', async () => { await assertSucceeds(db('mama').ref('devices/dev1').remove()); });
 test('an unconfirmed parent gets one computer and no dashboard', async () => {
   await seed('devices/dev2/owner', 'mama'); await seed('devices/dev3/owner', 'mama'); const m = db('mama', false);
